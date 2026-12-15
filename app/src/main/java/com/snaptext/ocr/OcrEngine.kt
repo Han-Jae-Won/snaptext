@@ -83,7 +83,7 @@ class OcrEngine private constructor(
         if (scaled !== src) scaled.recycle()
 
         val prob: FloatArray
-        OnnxTensor.createTensor(env, input, longArrayOf(1, 3, dh.toLong(), dw.toLong())).use { t ->
+        OnnxTensor.createTensor(env, FloatBuffer.wrap(input), longArrayOf(1, 3, dh.toLong(), dw.toLong())).use { t ->
             det.run(mapOf(det.inputNames.first() to t)).use { out ->
                 val o = out[0] as OnnxTensor
                 val fb = o.floatBuffer
