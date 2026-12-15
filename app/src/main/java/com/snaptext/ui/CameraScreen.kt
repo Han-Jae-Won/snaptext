@@ -1,22 +1,28 @@
 package com.snaptext.ui
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.os.SystemClock
 import android.util.Size
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
-import androidx.camera.core.Preview
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
-import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.CameraController
+import androidx.camera.view.LifecycleCameraController
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,19 +34,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -54,12 +59,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -67,7 +75,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.snaptext.ShareHelper
+import com.snaptext.ShutterKey
 
 @Composable
 fun CameraScreen(vm: OcrViewModel = viewModel()) {
@@ -96,62 +104,105 @@ fun CameraScreen(vm: OcrViewModel = viewModel()) {
     }
 }
 
+@SuppressLint("ClickableViewAccessibility")
 @Composable
 private fun CameraContent(vm: OcrViewModel) {
     val context = LocalContext.current
+    val view = LocalView.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val state by vm.state.collectAsStateWithLifecycle()
     var flashOn by remember { mutableStateOf(false) }
+    var focusPoint by remember { mutableStateOf<Offset?>(null) }
+    var showHistory by remember { mutableStateOf(false) }
+    val historyItems by vm.historyItems.collectAsStateWithLifecycle()
+    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) vm.processUri(uri)
+    }
+    val focusAnim = remember { Animatable(0f) }
 
-    val previewView = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FILL_CENTER } }
-    val imageCapture = remember {
-        ImageCapture.Builder()
-            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-            .setResolutionSelector(
-                ResolutionSelector.Builder()
-                    .setResolutionStrategy(
-                        ResolutionStrategy(Size(1920, 1440), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER),
-                    )
-                    .build(),
-            )
-            .build()
+    // LifecycleCameraController gives tap-to-focus and pinch-to-zoom on the PreviewView for free.
+    val controller = remember {
+        LifecycleCameraController(context).apply {
+            setEnabledUseCases(CameraController.IMAGE_CAPTURE)
+            imageCaptureMode = ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY
+            imageCaptureResolutionSelector = ResolutionSelector.Builder()
+                .setResolutionStrategy(
+                    ResolutionStrategy(Size(2560, 1920), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER),
+                )
+                .build()
+            isTapToFocusEnabled = true
+            isPinchToZoomEnabled = true
+        }
+    }
+    val previewView = remember {
+        PreviewView(context).apply {
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+            this.controller = controller
+            // Remember where the user tapped so we can draw a focus ring; return false so
+            // PreviewView still handles the tap (focus) and pinch (zoom) itself.
+            setOnTouchListener { _, e ->
+                if (e.action == MotionEvent.ACTION_UP && e.pointerCount == 1) focusPoint = Offset(e.x, e.y)
+                false
+            }
+        }
     }
 
     DisposableEffect(lifecycleOwner) {
-        val providerFuture = ProcessCameraProvider.getInstance(context)
-        providerFuture.addListener({
-            val provider = providerFuture.get()
-            val preview = Preview.Builder().build().also { it.setSurfaceProvider(previewView.surfaceProvider) }
-            provider.unbindAll()
-            provider.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, imageCapture)
-        }, ContextCompat.getMainExecutor(context))
-        onDispose { runCatching { providerFuture.get().unbindAll() } }
+        controller.bindToLifecycle(lifecycleOwner)
+        onDispose { controller.unbind() }
     }
     LaunchedEffect(flashOn) {
-        imageCapture.flashMode = if (flashOn) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
+        controller.imageCaptureFlashMode = if (flashOn) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
+    }
+    LaunchedEffect(focusPoint) {
+        if (focusPoint != null) {
+            focusAnim.snapTo(1f)
+            focusAnim.animateTo(0f, tween(900))
+        }
     }
 
-    fun shoot() {
-        val t0 = SystemClock.elapsedRealtime()
-        vm.onCaptureStarted()
-        imageCapture.takePicture(
-            ContextCompat.getMainExecutor(context),
-            object : ImageCapture.OnImageCapturedCallback() {
-                override fun onCaptureSuccess(image: ImageProxy) {
-                    val bitmap = image.toUprightBitmap()
-                    image.close()
-                    vm.process(bitmap, SystemClock.elapsedRealtime() - t0)
-                }
+    val busy = state is OcrUiState.Processing
+    val shoot = rememberUpdatedState {
+        if (!busy && state !is OcrUiState.Done) {
+            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            val t0 = SystemClock.elapsedRealtime()
+            vm.onCaptureStarted()
+            controller.takePicture(
+                ContextCompat.getMainExecutor(context),
+                object : ImageCapture.OnImageCapturedCallback() {
+                    override fun onCaptureSuccess(image: ImageProxy) {
+                        val bitmap = image.toUprightBitmap()
+                        image.close()
+                        vm.process(bitmap, SystemClock.elapsedRealtime() - t0)
+                    }
 
-                override fun onError(exception: ImageCaptureException) {
-                    vm.onError("촬영 실패: ${exception.message}")
-                }
-            },
-        )
+                    override fun onError(exception: ImageCaptureException) {
+                        vm.onError("촬영 실패: ${exception.message}")
+                    }
+                },
+            )
+        }
     }
+
+    // Volume keys act as a shutter while the camera is showing.
+    DisposableEffect(Unit) {
+        ShutterKey.enabled = true
+        onDispose { ShutterKey.enabled = false }
+    }
+    LaunchedEffect(Unit) { ShutterKey.events.collect { if (!showHistory) shoot.value() } }
 
     Box(Modifier.fillMaxSize()) {
         AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
+
+        // Focus ring
+        focusPoint?.let { p ->
+            val alpha = focusAnim.value
+            if (alpha > 0f) {
+                Canvas(Modifier.fillMaxSize()) {
+                    drawCircle(Color.White.copy(alpha = alpha), radius = 36.dp.toPx(), center = p, style = Stroke(2.dp.toPx()))
+                }
+            }
+        }
 
         // Top bar
         Row(
@@ -167,78 +218,72 @@ private fun CameraContent(vm: OcrViewModel) {
                 )
             }
             Text(
-                "1단계 테스트 빌드",
+                "탭: 초점 · 두 손가락: 확대 · 볼륨키: 촬영",
                 color = Color.White,
                 fontSize = 12.sp,
-                modifier = Modifier.background(Color(0x88000000), RoundedCornerShape(12.dp)).padding(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier.background(Color(0x88000000), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
             )
         }
 
         // Shutter
-        val busy = state is OcrUiState.Processing
         Box(
             Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 32.dp)
                 .size(76.dp)
                 .border(4.dp, Color.White, CircleShape)
                 .padding(6.dp)
                 .background(if (busy) Color.Gray else Color.White, CircleShape)
-                .clickable(enabled = !busy) { shoot() },
+                .clickable(enabled = !busy) { shoot.value() },
         )
+        // Gallery (left) and history (right) beside the shutter
+        Row(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding()
+                .padding(start = 32.dp, end = 32.dp, bottom = 44.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            IconButton(
+                onClick = { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                modifier = Modifier.background(Color(0x66000000), CircleShape),
+            ) { Icon(Icons.Filled.PhotoLibrary, contentDescription = "갤러리에서 불러오기", tint = Color.White) }
+            IconButton(
+                onClick = { showHistory = true },
+                modifier = Modifier.background(Color(0x66000000), CircleShape),
+            ) { Icon(Icons.Filled.History, contentDescription = "최근 기록", tint = Color.White) }
+        }
 
         when (val s = state) {
-            OcrUiState.Processing -> Box(Modifier.align(Alignment.Center)) { CircularProgressIndicator() }
-            is OcrUiState.Done -> ResultPanel(s, vm.modelLoadMs, onClose = vm::reset)
-            is OcrUiState.Error -> ResultCard(onClose = vm::reset) {
-                Text("오류: ${s.message}", color = MaterialTheme.colorScheme.error)
+            OcrUiState.Processing -> Box(Modifier.fillMaxSize().background(Color(0x66000000))) {
+                Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator()
+                    Spacer(Modifier.height(12.dp))
+                    Text("글자 읽는 중…", color = Color.White)
+                }
+            }
+            is OcrUiState.Done -> {
+                BackHandler(onBack = vm::reset)
+                ResultScreen(
+                    s,
+                    vm.modelLoadMs,
+                    onRetake = vm::reset,
+                    onTextUsed = { vm.updateHistoryText(s.historyId, it) },
+                )
+            }
+            is OcrUiState.Error -> {
+                BackHandler(onBack = vm::reset)
+                Column(
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                        .navigationBarsPadding().padding(20.dp),
+                ) {
+                    Text("오류: ${s.message}", color = MaterialTheme.colorScheme.error)
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(onClick = vm::reset, modifier = Modifier.fillMaxWidth()) { Text("다시 찍기") }
+                }
             }
             OcrUiState.Idle -> Unit
         }
-    }
-}
 
-@Composable
-private fun ResultPanel(s: OcrUiState.Done, modelLoadMs: Long, onClose: () -> Unit) {
-    val context = LocalContext.current
-    val r = s.result
-    ResultCard(onClose = onClose) {
-        Text(
-            "촬영 ${s.captureMs}ms · 검출 ${r.timings.detMs}ms · 방향 ${r.timings.clsMs}ms · 인식 ${r.timings.recMs}ms\n" +
-                "OCR 합계 ${r.timings.totalMs}ms · 촬영 포함 ${s.captureMs + r.timings.totalMs}ms · 상자 ${r.boxCount}개 · " +
-                "${r.imageWidth}x${r.imageHeight} · 모델 로딩 ${modelLoadMs}ms",
-            fontSize = 11.sp,
-            fontFamily = FontFamily.Monospace,
-            color = MaterialTheme.colorScheme.secondary,
-        )
-        Spacer(Modifier.height(8.dp))
-        if (r.text.isBlank()) {
-            Text("인식된 텍스트가 없습니다.")
-        } else {
-            SelectionContainer(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
-                Text(r.text)
-            }
-            Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { ShareHelper.copyToClipboard(context, r.text) }) { Text("복사하기") }
-                OutlinedButton(onClick = { ShareHelper.openShareSheet(context, r.text) }) { Text("공유하기") }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ResultCard(onClose: () -> Unit, content: @Composable () -> Unit) {
-    Box(Modifier.fillMaxSize().background(Color(0x99000000)).clickable(onClick = onClose)) {
-        Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-                .clickable(enabled = false) {}
-                .navigationBarsPadding()
-                .padding(20.dp),
-        ) {
-            content()
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(onClick = onClose, modifier = Modifier.fillMaxWidth()) { Text("다시 찍기") }
-        }
+        if (showHistory) HistoryScreen(vm, historyItems, onClose = { showHistory = false })
     }
 }
 

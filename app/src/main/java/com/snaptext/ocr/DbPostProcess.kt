@@ -55,7 +55,6 @@ class DbPostProcess(
             // Flood fill (8-connected, like cv2.findContours external contours).
             val rowMin = HashMap<Int, Int>()
             val rowMax = HashMap<Int, Int>()
-            var scoreSum = 0.0
             var count = 0
             var sp = 0
             stack[sp++] = start
@@ -64,7 +63,6 @@ class DbPostProcess(
                 val p = stack[--sp]
                 val x = p % w
                 val y = p / w
-                scoreSum += prob[p]
                 count++
                 rowMin[y] = min(rowMin[y] ?: x, x)
                 rowMax[y] = max(rowMax[y] ?: x, x)
@@ -92,7 +90,9 @@ class DbPostProcess(
             }
             val rect = minAreaRect(convexHull(pts)) ?: continue
             if (min(rect.w, rect.h) < minSize) continue
-            val score = (scoreSum / count).toFloat()
+            // Mean probability over the whole rect (PaddleOCR "fast" box score), not just the
+            // above-threshold pixels: weak, patchy regions (icons, noise) score low and are dropped.
+            val score = rectScore(prob, w, h, rect)
             if (score < boxThresh) continue
 
             // Unclip: offset the polygon outwards by d = A * ratio / L.
@@ -105,6 +105,23 @@ class DbPostProcess(
             out += grown.toTextBox(score, w.toFloat(), h.toFloat())
         }
         return out
+    }
+
+    private fun rectScore(prob: FloatArray, w: Int, h: Int, r: RotRect): Float {
+        val ux = cos(r.angle); val uy = sin(r.angle)
+        val ext = (abs(r.w * ux) + abs(r.h * uy)) / 2 + 1
+        val eyt = (abs(r.w * uy) + abs(r.h * ux)) / 2 + 1
+        val x0 = max(0, (r.cx - ext).toInt()); val x1 = min(w - 1, (r.cx + ext).toInt())
+        val y0 = max(0, (r.cy - eyt).toInt()); val y1 = min(h - 1, (r.cy + eyt).toInt())
+        var sum = 0.0
+        var n = 0
+        for (y in y0..y1) for (x in x0..x1) {
+            val dx = x - r.cx; val dy = y - r.cy
+            if (abs(dx * ux + dy * uy) <= r.w / 2 && abs(-dx * uy + dy * ux) <= r.h / 2) {
+                sum += prob[y * w + x]; n++
+            }
+        }
+        return if (n == 0) 0f else (sum / n).toFloat()
     }
 
     private fun dilate(src: BooleanArray, w: Int, h: Int): BooleanArray {

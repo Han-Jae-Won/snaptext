@@ -1,0 +1,147 @@
+package com.snaptext.ui
+
+import android.graphics.Bitmap
+import android.text.format.DateFormat
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.snaptext.HistoryItem
+import com.snaptext.HistoryStore
+import com.snaptext.ShareHelper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.Date
+
+@Composable
+fun HistoryScreen(vm: OcrViewModel, items: List<HistoryItem>, onClose: () -> Unit) {
+    var open by remember { mutableStateOf<HistoryItem?>(null) }
+    val current = open
+    if (current != null) {
+        BackHandler { open = null }
+        HistoryDetail(current, vm, onClose = { open = null })
+        return
+    }
+    BackHandler(onBack = onClose)
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).statusBarsPadding().navigationBarsPadding()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로") }
+            Text("최근 기록", style = MaterialTheme.typography.titleLarge)
+        }
+        if (items.isEmpty()) {
+            Box(Modifier.fillMaxSize()) {
+                Text("아직 기록이 없어요. 찍으면 사진과 글자가 여기에 함께 저장돼요.", modifier = Modifier.align(Alignment.Center).padding(24.dp))
+            }
+            return@Column
+        }
+        LazyColumn {
+            items(items, key = { it.id }) { item ->
+                Row(
+                    Modifier.fillMaxWidth().clickable { open = item }.padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Thumb(item, Modifier.size(64.dp).clip(RoundedCornerShape(8.dp)))
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(formatDate(item.id), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val text by produceState("", item) { value = withContext(Dispatchers.IO) { item.text } }
+                        Text(text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                HorizontalDivider()
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryDetail(item: HistoryItem, vm: OcrViewModel, onClose: () -> Unit) {
+    val context = LocalContext.current
+    var text by remember(item) { mutableStateOf("") }
+    LaunchedEffect(item) { text = withContext(Dispatchers.IO) { item.text } }
+    val photo by produceState<Bitmap?>(null, item) {
+        value = withContext(Dispatchers.IO) { HistoryStore.thumbnail(item.photo, maxSide = 1600) }
+    }
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).statusBarsPadding().navigationBarsPadding()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로") }
+            Text(formatDate(item.id), modifier = Modifier.weight(1f))
+            TextButton(onClick = { vm.deleteHistory(item.id); onClose() }) { Text("삭제", color = MaterialTheme.colorScheme.error) }
+        }
+        Box(Modifier.fillMaxWidth().weight(1f).background(Color.Black)) {
+            photo?.let { Image(it.asImageBitmap(), contentDescription = "저장된 사진", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize()) }
+        }
+        Column(Modifier.padding(16.dp)) {
+            OutlinedTextField(value = text, onValueChange = { text = it }, modifier = Modifier.fillMaxWidth().height(160.dp))
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = {
+                    val ok = HistoryStore.saveToGallery(context, item.photo)
+                    Toast.makeText(context, if (ok) "갤러리에 사진을 저장했어요." else "사진 저장에 실패했어요.", Toast.LENGTH_SHORT).show()
+                }, modifier = Modifier.weight(1f)) { Text("사진 저장") }
+                Button(onClick = { vm.updateHistoryText(item.id, text); ShareHelper.copyToClipboard(context, text) }, modifier = Modifier.weight(1f)) { Text("복사") }
+                Button(onClick = { vm.updateHistoryText(item.id, text); ShareHelper.openShareSheet(context, text) }, modifier = Modifier.weight(1f)) { Text("공유") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Thumb(item: HistoryItem, modifier: Modifier) {
+    val bm by produceState<Bitmap?>(null, item) { value = withContext(Dispatchers.IO) { HistoryStore.thumbnail(item.photo) } }
+    Box(modifier.background(Color.DarkGray)) {
+        bm?.let { Image(it.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+    }
+}
+
+@Composable
+private fun formatDate(id: Long): String {
+    val context = LocalContext.current
+    val d = Date(id)
+    return DateFormat.getMediumDateFormat(context).format(d) + " " + DateFormat.getTimeFormat(context).format(d)
+}

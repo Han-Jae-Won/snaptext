@@ -23,8 +23,12 @@ data class OcrTimings(
     val totalMs: Long,
 )
 
+/** One detected text line with its location in the source image. */
+data class OcrPiece(val box: TextBox, val text: String)
+
 data class OcrResult(
     val text: String,
+    val pieces: List<OcrPiece>,
     val boxCount: Int,
     val imageWidth: Int,
     val imageHeight: Int,
@@ -66,6 +70,7 @@ class OcrEngine private constructor(
         val pieces = boxes.zip(texts).filter { it.second.isNotBlank() }
         return OcrResult(
             text = joinLines(pieces).trim(),
+            pieces = pieces.map { OcrPiece(it.first, it.second) },
             boxCount = boxes.size,
             imageWidth = src.width,
             imageHeight = src.height,
@@ -161,7 +166,10 @@ class OcrEngine private constructor(
                     val logits = FloatArray(fb.remaining()).also { fb.get(it) }
                     batch.forEachIndexed { k, i ->
                         val (s, conf) = ctcDecode(logits, k * steps * classes, steps, classes, chars)
-                        texts[i] = if (conf >= REC_MIN_CONF) s else ""
+                        // Drop low-confidence reads: these are usually icons, noise or blurred text
+                        // that would otherwise come out as nonsense syllables.
+                        val keep = conf >= REC_MIN_CONF && (s.trim().length > 2 || conf >= 0.8f)
+                        texts[i] = if (keep) s else ""
                     }
                 }
             }
@@ -180,13 +188,13 @@ class OcrEngine private constructor(
 
     companion object {
         private const val TAG = "OcrEngine"
-        const val DET_MAX_SIDE = 960
+        const val DET_MAX_SIDE = 1280
         private const val CLS_H = 48
         private const val CLS_W = 192
         private const val CLS_THRESH = 0.9f
         private const val REC_BASE_W = 320
         private const val REC_MAX_W = 1600
-        private const val REC_MIN_CONF = 0.3f
+        private const val REC_MIN_CONF = 0.5f
         private const val BATCH = 6
         private val DET_MEAN = floatArrayOf(0.485f, 0.456f, 0.406f)
         private val DET_STD = floatArrayOf(0.229f, 0.224f, 0.225f)
