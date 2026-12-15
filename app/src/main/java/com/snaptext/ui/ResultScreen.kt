@@ -21,7 +21,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,8 +43,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import android.widget.Toast
-import com.snaptext.HistoryStore
 import com.snaptext.ShareHelper
 import com.snaptext.ocr.Pt
 import com.snaptext.ocr.joinLines
@@ -140,19 +137,6 @@ fun ResultScreen(
         }
 
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "줄을 탭해서 빼거나 넣고, 사진 위를 드래그하면 그 영역만 골라요",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = { selected = pieces.indices.toSet() }) { Text("전체") }
-                TextButton(onClick = {
-                    val ok = s.historyId?.let { id -> HistoryStore.saveToGallery(context, HistoryStore.photoFile(context, id)) } ?: false
-                    Toast.makeText(context, if (ok) "갤러리에 사진을 저장했어요." else "사진 저장에 실패했어요.", Toast.LENGTH_SHORT).show()
-                }) { Text("사진 저장") }
-            }
             if (pieces.isEmpty()) {
                 Text("인식된 텍스트가 없습니다. 조금 더 가까이, 밝은 곳에서 찍어보세요.", modifier = Modifier.padding(vertical = 12.dp))
             } else {
@@ -163,16 +147,9 @@ fun ResultScreen(
                     textStyle = MaterialTheme.typography.bodyMedium,
                 )
             }
-            Text(
-                "OCR ${r.timings.totalMs}ms (검출 ${r.timings.detMs} · 방향 ${r.timings.clsMs} · 인식 ${r.timings.recMs}) · " +
-                    "촬영 ${s.captureMs}ms · ${r.imageWidth}x${r.imageHeight} · 모델 로딩 ${modelLoadMs}ms",
-                fontSize = 10.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(vertical = 4.dp),
-            )
             Spacer(Modifier.height(4.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onRetake, modifier = Modifier.weight(1f)) { Text("다시 찍기") }
+                OutlinedButton(onClick = onRetake, modifier = Modifier.weight(1f)) { Text("다시") }
                 Button(
                     onClick = { onTextUsed(text); ShareHelper.copyToClipboard(context, text) },
                     enabled = text.isNotBlank(),

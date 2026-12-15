@@ -217,13 +217,6 @@ private fun CameraContent(vm: OcrViewModel) {
                     tint = Color.White,
                 )
             }
-            Text(
-                "탭: 초점 · 두 손가락: 확대 · 볼륨키: 촬영",
-                color = Color.White,
-                fontSize = 12.sp,
-                modifier = Modifier.background(Color(0x88000000), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
-            )
         }
 
         // Shutter
