@@ -71,7 +71,7 @@ fun ResultScreen(
     val image = remember(s.photo) { s.photo.asImageBitmap() }
 
     LaunchedEffect(selected) {
-        text = joinLines(pieces.filterIndexed { i, _ -> i in selected }.map { it.box to it.text }).trim()
+        text = joinLines(pieces.filterIndexed { i, _ -> i in selected }.map { it.box to it.text }, mergeParagraphs = true).trim()
     }
 
     // Image -> view mapping for ContentScale.Fit

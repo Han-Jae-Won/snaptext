@@ -75,7 +75,11 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.snaptext.IncomingImage
+import com.snaptext.OutputMode
 import com.snaptext.ShutterKey
+import com.snaptext.ocr.OcrLanguage
+import androidx.compose.material.icons.filled.Settings
 
 @Composable
 fun CameraScreen(vm: OcrViewModel = viewModel()) {
@@ -114,6 +118,16 @@ private fun CameraContent(vm: OcrViewModel) {
     var flashOn by remember { mutableStateOf(false) }
     var focusPoint by remember { mutableStateOf<Offset?>(null) }
     var showHistory by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val incoming by IncomingImage.uri.collectAsStateWithLifecycle()
+    LaunchedEffect(incoming) {
+        incoming?.let { uri ->
+            IncomingImage.uri.value = null
+            showHistory = false; showSettings = false
+            vm.processUri(uri)
+        }
+    }
     val historyItems by vm.historyItems.collectAsStateWithLifecycle()
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) vm.processUri(uri)
@@ -189,7 +203,7 @@ private fun CameraContent(vm: OcrViewModel) {
         ShutterKey.enabled = true
         onDispose { ShutterKey.enabled = false }
     }
-    LaunchedEffect(Unit) { ShutterKey.events.collect { if (!showHistory) shoot.value() } }
+    LaunchedEffect(Unit) { ShutterKey.events.collect { if (!showHistory && !showSettings) shoot.value() } }
 
     Box(Modifier.fillMaxSize()) {
         AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
@@ -216,6 +230,24 @@ private fun CameraContent(vm: OcrViewModel) {
                     contentDescription = "플래시",
                     tint = Color.White,
                 )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // Current output mode badge; tap to change.
+                Text(
+                    when (settings.output) {
+                        OutputMode.RESULT -> "결과 보기"
+                        OutputMode.AUTO_COPY -> "바로 복사"
+                        OutputMode.APP -> "${settings.targetLabel ?: "앱"}(으)로 보내기"
+                    } + if (settings.language == OcrLanguage.ENGLISH) " · 영문" else "",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                    modifier = Modifier.background(Color(0x88000000), RoundedCornerShape(12.dp))
+                        .clickable { showSettings = true }
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+                IconButton(onClick = { showSettings = true }) {
+                    Icon(Icons.Filled.Settings, contentDescription = "설정", tint = Color.White)
+                }
             }
         }
 
@@ -277,6 +309,8 @@ private fun CameraContent(vm: OcrViewModel) {
         }
 
         if (showHistory) HistoryScreen(vm, historyItems, onClose = { showHistory = false })
+        if (showSettings) SettingsScreen(settings, onChange = vm::updateSettings, onClose = { showSettings = false })
+        if (!settings.onboarded) Onboarding(onDone = { vm.updateSettings { it.copy(onboarded = true) } })
     }
 }
 
@@ -286,4 +320,25 @@ private fun ImageProxy.toUprightBitmap(): Bitmap {
     if (rotation == 0) return bm
     val m = Matrix().apply { postRotate(rotation.toFloat()) }
     return Bitmap.createBitmap(bm, 0, 0, bm.width, bm.height, m, true).also { if (it !== bm) bm.recycle() }
+}
+
+@Composable
+private fun Onboarding(onDone: () -> Unit) {
+    Box(Modifier.fillMaxSize().background(Color(0xE6000000)).clickable(onClick = onDone)) {
+        Column(Modifier.align(Alignment.Center).padding(32.dp)) {
+            Text("스냅텍스트", color = Color.White, fontSize = 28.sp)
+            Spacer(Modifier.height(20.dp))
+            listOf(
+                "찍으면 바로 글자를 읽어요. 인터넷 없이 폰 안에서만 처리해요.",
+                "화면을 탭하면 초점, 두 손가락으로 확대, 볼륨키로도 찍을 수 있어요.",
+                "왼쪽 아래: 갤러리의 사진·스크린샷 불러오기\n오른쪽 아래: 사진과 글자가 함께 저장된 기록",
+                "오른쪽 위 설정에서 \"바로 복사\"나 \"지정한 앱으로 보내기\"를 고르면 찍자마자 끝나요.",
+                "다른 앱에서 이미지를 공유 → 스냅텍스트로 보내도 읽어줘요.",
+            ).forEach {
+                Text("•  $it", color = Color.White, modifier = Modifier.padding(vertical = 6.dp))
+            }
+            Spacer(Modifier.height(24.dp))
+            Button(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("시작하기") }
+        }
+    }
 }

@@ -11,6 +11,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.snaptext.HistoryItem
 import com.snaptext.HistoryStore
+import com.snaptext.OutputMode
+import com.snaptext.Settings
+import com.snaptext.SettingsRepository
+import com.snaptext.ShareHelper
 import com.snaptext.ocr.OcrEngine
 import com.snaptext.ocr.OcrResult
 import kotlinx.coroutines.Deferred
@@ -42,6 +46,15 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
     var modelLoadMs: Long = -1
         private set
 
+    private val settingsRepo = SettingsRepository.get(app)
+    val settings: StateFlow<Settings> = settingsRepo.settings
+    fun updateSettings(change: (Settings) -> Settings) {
+        val before = settings.value.language
+        settingsRepo.update(change)
+        val lang = settings.value.language
+        if (lang != before) viewModelScope.launch(Dispatchers.Default) { runCatching { engine.await().preload(lang) } }
+    }
+
     private val history = HistoryStore(app)
     private val _historyItems = MutableStateFlow<List<HistoryItem>>(emptyList())
     val historyItems: StateFlow<List<HistoryItem>> = _historyItems
@@ -51,6 +64,8 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         refreshHistory()
+        val lang = settings.value.language
+        viewModelScope.launch(Dispatchers.Default) { runCatching { engine.await().preload(lang) } }
     }
 
     fun onCaptureStarted() {
@@ -61,18 +76,37 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = OcrUiState.Processing
         viewModelScope.launch {
             _state.value = try {
-                val result = withContext(Dispatchers.Default) { engine.await().recognize(bitmap) }
+                val lang = settings.value.language
+                val result = withContext(Dispatchers.Default) { engine.await().recognize(bitmap, lang) }
                 Log.i(TAG, "OCR ${result.timings} boxes=${result.boxCount} size=${result.imageWidth}x${result.imageHeight}\n${result.text}")
                 val id = if (result.text.isNotBlank()) {
                     withContext(Dispatchers.IO) { runCatching { history.save(bitmap, result.text) }.getOrNull() }
                 } else null
                 refreshHistory()
-                OcrUiState.Done(result, bitmap, captureMs, id)
+                deliver(OcrUiState.Done(result, bitmap, captureMs, id))
             } catch (e: Throwable) {
                 Log.e(TAG, "OCR failed", e)
                 OcrUiState.Error(e.message ?: e.toString())
             }
         }
+    }
+
+    /** Applies the chosen output mode. Returns the state to show next. */
+    private fun deliver(done: OcrUiState.Done): OcrUiState {
+        val s = settings.value
+        if (s.output == OutputMode.RESULT) return done
+        val app = getApplication<Application>()
+        val text = done.result.text
+        if (text.isBlank()) {
+            android.widget.Toast.makeText(app, "인식된 텍스트가 없습니다.", android.widget.Toast.LENGTH_SHORT).show()
+            return OcrUiState.Idle
+        }
+        when (s.output) {
+            OutputMode.AUTO_COPY -> ShareHelper.copyToClipboard(app, text, "복사됨 · ${text.length}자")
+            OutputMode.APP -> ShareHelper.shareOrCopy(app, text, s.targetPackage)
+            OutputMode.RESULT -> Unit
+        }
+        return OcrUiState.Idle
     }
 
     /** Runs OCR on an image picked from the gallery (e.g. a screenshot). */

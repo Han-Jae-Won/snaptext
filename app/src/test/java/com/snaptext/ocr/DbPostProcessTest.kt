@@ -78,4 +78,17 @@ class DbPostProcessTest {
         val text = joinLines(listOf(box(100f, 0f) to "world", box(0f, 2f) to "hello", box(0f, 40f) to "next"))
         assertEquals("hello world\nnext", text)
     }
+
+    @Test
+    fun mergeParagraphsJoinsWrappedLinesOnly() {
+        fun box(x: Float, y: Float, w: Float) = TextBox(listOf(Pt(x, y), Pt(x + w, y), Pt(x + w, y + 20), Pt(x, y + 20)), 1f)
+        val items = listOf(
+            box(0f, 0f, 400f) to "첫 줄이 오른쪽 끝까지",
+            box(0f, 26f, 150f) to "이어지는 줄",
+            box(0f, 52f, 120f) to "짧은 줄",
+            box(0f, 78f, 120f) to "다음 항목",
+        )
+        assertEquals("첫 줄이 오른쪽 끝까지 이어지는 줄\n짧은 줄\n다음 항목", joinLines(items, mergeParagraphs = true))
+        assertEquals(4, joinLines(items).lines().size)
+    }
 }

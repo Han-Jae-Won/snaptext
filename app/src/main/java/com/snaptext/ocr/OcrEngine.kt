@@ -39,18 +39,44 @@ data class OcrResult(
  * RapidOCR pipeline (PP-OCR det + cls + rec ONNX models) on ONNX Runtime.
  * Call [recognize] from a background thread; the engine is not thread-safe.
  */
+/** Recognition language. Each one has its own rec model; det/cls are shared. */
+enum class OcrLanguage(val modelFile: String) {
+    KOREAN("rec.onnx"),
+    ENGLISH("rec_en.onnx"),
+}
+
+private class RecModel(val session: OrtSession, val chars: List<String>, val height: Int)
+
 class OcrEngine private constructor(
+    private val context: Context,
     private val env: OrtEnvironment,
+    private val opts: OrtSession.SessionOptions,
     private val det: OrtSession,
     private val cls: OrtSession,
-    private val rec: OrtSession,
-    private val chars: List<String>,
-    private val recHeight: Int,
 ) : AutoCloseable {
+
+    private val recModels = HashMap<OcrLanguage, RecModel>()
+
+    @Synchronized
+    private fun recModel(lang: OcrLanguage): RecModel = recModels.getOrPut(lang) {
+        val session = loadSession(context, env, opts, lang.modelFile)
+        val dict = session.metadata.customMetadata["character"]?.lines()?.dropLastWhile { it.isEmpty() }
+            ?: error("${lang.modelFile} has no 'character' metadata")
+        val inShape = (session.inputInfo.values.first().info as ai.onnxruntime.TensorInfo).shape
+        val h = inShape.getOrNull(2)?.toInt()?.takeIf { it > 0 } ?: 48
+        Log.i(TAG, "rec model ${lang.modelFile}: dict=${dict.size} h=$h")
+        // Same as RapidOCR: blank at index 0, space appended at the end.
+        RecModel(session, listOf("") + dict + listOf(" "), h)
+    }
+
+    /** Loads a language's model ahead of time so the first shot isn't slower. */
+    fun preload(lang: OcrLanguage) { recModel(lang) }
 
     private val post = DbPostProcess()
 
-    fun recognize(src: Bitmap): OcrResult {
+    @Synchronized
+    fun recognize(src: Bitmap, lang: OcrLanguage = OcrLanguage.KOREAN): OcrResult {
+        val rm = recModel(lang)
         val t0 = SystemClock.elapsedRealtime()
 
         // 1) Detection
@@ -63,13 +89,13 @@ class OcrEngine private constructor(
         val t2 = SystemClock.elapsedRealtime()
 
         // 4) Recognition
-        val texts = recognizeCrops(upright)
+        val texts = recognizeCrops(upright, rm)
         val t3 = SystemClock.elapsedRealtime()
         crops.forEach { it.recycle() }
 
         val pieces = boxes.zip(texts).filter { it.second.isNotBlank() }
         return OcrResult(
-            text = joinLines(pieces).trim(),
+            text = joinLines(pieces, mergeParagraphs = true).trim(),
             pieces = pieces.map { OcrPiece(it.first, it.second) },
             boxCount = boxes.size,
             imageWidth = src.width,
@@ -145,7 +171,10 @@ class OcrEngine private constructor(
         return result
     }
 
-    private fun recognizeCrops(crops: List<Bitmap>): List<String> {
+    private fun recognizeCrops(crops: List<Bitmap>, rm: RecModel): List<String> {
+        val rec = rm.session
+        val recHeight = rm.height
+        val chars = rm.chars
         val texts = Array(crops.size) { "" }
         // Batch crops of similar aspect ratio together to limit padding.
         val order = crops.indices.sortedBy { crops[it].width.toFloat() / crops[it].height }
@@ -206,24 +235,13 @@ class OcrEngine private constructor(
                 setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
                 setIntraOpNumThreads(4)
             }
-            fun load(name: String) = env.createSession(
-                context.assets.open("models/$name").use { it.readBytes() }, opts,
-            )
-            val det = load("det.onnx")
-            val cls = load("cls.onnx")
-            val rec = load("rec.onnx")
-
-            val meta = rec.metadata.customMetadata
-            val dict = meta["character"]?.lines()?.dropLastWhile { it.isEmpty() }
-                ?: error("rec.onnx has no 'character' metadata")
-            // Same as RapidOCR: blank at index 0, space appended at the end.
-            val chars = listOf("") + dict + listOf(" ")
-
-            val inShape = (rec.inputInfo.values.first().info as ai.onnxruntime.TensorInfo).shape
-            val recH = inShape.getOrNull(2)?.toInt()?.takeIf { it > 0 } ?: 48
-            Log.i(TAG, "models loaded: dict=${dict.size} recH=$recH rec input=${inShape.toList()}")
-            return OcrEngine(env, det, cls, rec, chars, recH)
+            val det = loadSession(context, env, opts, "det.onnx")
+            val cls = loadSession(context, env, opts, "cls.onnx")
+            return OcrEngine(context.applicationContext, env, opts, det, cls)
         }
+
+        private fun loadSession(context: Context, env: OrtEnvironment, opts: OrtSession.SessionOptions, name: String) =
+            env.createSession(context.assets.open("models/$name").use { it.readBytes() }, opts)
 
         /**
          * Bitmap -> CHW floats in BGR order (PaddleOCR models are trained on OpenCV BGR images),
@@ -251,6 +269,6 @@ class OcrEngine private constructor(
     }
 
     override fun close() {
-        det.close(); cls.close(); rec.close()
+        det.close(); cls.close(); recModels.values.forEach { it.session.close() }
     }
 }

@@ -235,8 +235,12 @@ fun sortBoxes(boxes: List<TextBox>): List<TextBox> {
     return s
 }
 
-/** Joins recognised pieces into lines: pieces whose vertical centres are close share a line. */
-fun joinLines(items: List<Pair<TextBox, String>>): String {
+/**
+ * Joins recognised pieces into lines: pieces whose vertical centres are close share a line.
+ * With [mergeParagraphs], a line that runs to the right edge of the text block is treated as
+ * wrapped and joined with the next line (so a paragraph comes out as one line).
+ */
+fun joinLines(items: List<Pair<TextBox, String>>, mergeParagraphs: Boolean = false): String {
     if (items.isEmpty()) return ""
     val lines = ArrayList<MutableList<Pair<TextBox, String>>>()
     for (item in items.sortedBy { it.first.centerY }) {
@@ -250,7 +254,40 @@ fun joinLines(items: List<Pair<TextBox, String>>): String {
         }
         lines += mutableListOf(item)
     }
-    return lines.joinToString("\n") { l -> l.sortedBy { it.first.minX }.joinToString(" ") { it.second } }
+    val texts = lines.map { l -> l.sortedBy { it.first.minX }.joinToString(" ") { it.second } }
+    if (!mergeParagraphs || lines.size < 2) return texts.joinToString("\n")
+
+    class Geo(val left: Float, val right: Float, val top: Float, val bottom: Float) {
+        val h get() = bottom - top
+    }
+    val geo = lines.map { l ->
+        val cs = l.flatMap { it.first.corners }
+        Geo(cs.minOf { it.x }, cs.maxOf { it.x }, cs.minOf { it.y }, cs.maxOf { it.y })
+    }
+    val blockLeft = geo.minOf { it.left }
+    val blockRight = geo.maxOf { it.right }
+    val sb = StringBuilder(texts[0])
+    for (i in 1 until lines.size) {
+        val prev = geo[i - 1]
+        val cur = geo[i]
+        val h = max(1f, min(prev.h, cur.h))
+        val prevReachesEdge = prev.right >= blockRight - 2f * h
+        val curStartsAtLeft = cur.left <= blockLeft + 1.5f * h
+        val closeBelow = cur.top - prev.bottom < 0.8f * h
+        val similarSize = max(prev.h, cur.h) / h < 1.5f
+        val endsSentence = texts[i - 1].trimEnd().lastOrNull()?.let { it in ".:!?。" } ?: false
+        if (prevReachesEdge && curStartsAtLeft && closeBelow && similarSize && !endsSentence) {
+            if (sb.endsWith("-") && texts[i - 1].length > 1 && texts[i - 1][texts[i - 1].length - 2].isLetter()) {
+                sb.setLength(sb.length - 1) // re-join an English word split by a hyphen
+            } else {
+                sb.append(' ')
+            }
+        } else {
+            sb.append('\n')
+        }
+        sb.append(texts[i])
+    }
+    return sb.toString()
 }
 
 /** Greedy CTC decode. [chars] index 0 is the blank. */

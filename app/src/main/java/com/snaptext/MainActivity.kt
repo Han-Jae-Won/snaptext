@@ -1,13 +1,22 @@
 package com.snaptext
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.Color
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.snaptext.ui.CameraScreen
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 
 /** Volume-key presses, forwarded to the camera screen as shutter presses. */
@@ -17,14 +26,44 @@ object ShutterKey {
     @Volatile var enabled = false
 }
 
+/** An image another app shared to us ("공유 → 스냅텍스트"), waiting to be read. */
+object IncomingImage {
+    val uri = MutableStateFlow<Uri?>(null)
+}
+
+private val Brand = Color(0xFF2F6BFF)
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) handleIntent(intent)
+        val repo = SettingsRepository.get(this)
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            val settings by repo.settings.collectAsStateWithLifecycle()
+            val dark = when (settings.theme) {
+                ThemeMode.SYSTEM -> isSystemInDarkTheme()
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK -> true
+            }
+            MaterialTheme(colorScheme = if (dark) darkColorScheme(primary = Color(0xFF8AB0FF)) else lightColorScheme(primary = Brand)) {
                 CameraScreen()
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND) return
+        val uri = if (Build.VERSION.SDK_INT >= 33) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        }
+        if (uri != null) IncomingImage.uri.value = uri
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {

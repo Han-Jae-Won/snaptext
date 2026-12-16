@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -73,14 +74,32 @@ fun HistoryScreen(vm: OcrViewModel, items: List<HistoryItem>, onClose: () -> Uni
             IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로") }
             Text("최근 기록", style = MaterialTheme.typography.titleLarge)
         }
+        var query by remember { mutableStateOf("") }
+        if (items.isNotEmpty()) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("기록에서 글자 찾기") },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
+        val texts by produceState(emptyMap<Long, String>(), items) {
+            value = withContext(Dispatchers.IO) { items.associate { it.id to it.text } }
+        }
+        val shown = if (query.isBlank()) items else items.filter { texts[it.id]?.contains(query.trim(), ignoreCase = true) == true }
         if (items.isEmpty()) {
             Box(Modifier.fillMaxSize()) {
                 Text("아직 기록이 없어요. 찍으면 사진과 글자가 여기에 함께 저장돼요.", modifier = Modifier.align(Alignment.Center).padding(24.dp))
             }
             return@Column
         }
+        if (items.isNotEmpty() && shown.isEmpty()) {
+            Text("\"$query\"이(가) 들어간 기록이 없어요.", modifier = Modifier.padding(24.dp))
+        }
         LazyColumn {
-            items(items, key = { it.id }) { item ->
+            items(shown, key = { it.id }) { item ->
                 Row(
                     Modifier.fillMaxWidth().clickable { open = item }.padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -89,8 +108,7 @@ fun HistoryScreen(vm: OcrViewModel, items: List<HistoryItem>, onClose: () -> Uni
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(formatDate(item.id), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        val text by produceState("", item) { value = withContext(Dispatchers.IO) { item.text } }
-                        Text(text, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(texts[item.id].orEmpty(), maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 HorizontalDivider()
