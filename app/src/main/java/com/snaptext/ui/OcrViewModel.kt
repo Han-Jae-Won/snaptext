@@ -12,6 +12,7 @@ import androidx.lifecycle.viewModelScope
 import com.snaptext.HistoryItem
 import com.snaptext.HistoryStore
 import com.snaptext.OutputMode
+import com.snaptext.PdfSourcePage
 import com.snaptext.ocr.MlKitOcr
 import com.snaptext.Settings
 import com.snaptext.SettingsRepository
@@ -38,7 +39,9 @@ sealed interface OcrUiState {
         val language: OcrLanguage,
         val reRecognizing: Boolean = false,
     ) : OcrUiState
-    data class BatchDone(val pageCount: Int, val combinedText: String) : OcrUiState
+    data class BatchDone(val pages: List<PdfSourcePage>, val combinedText: String) : OcrUiState {
+        val pageCount: Int get() = pages.size
+    }
     data class Error(val message: String) : OcrUiState
 }
 
@@ -69,8 +72,8 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
     private val _batchMode = MutableStateFlow(false)
     val batchMode: StateFlow<Boolean> = _batchMode
 
-    private val _batchPages = MutableStateFlow<List<String>>(emptyList())
-    val batchPages: StateFlow<List<String>> = _batchPages
+    private val _batchPages = MutableStateFlow<List<PdfSourcePage>>(emptyList())
+    val batchPages: StateFlow<List<PdfSourcePage>> = _batchPages
 
     private var foreground: Job? = null
 
@@ -86,7 +89,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         if (pages.isEmpty()) return
         _batchPages.value = emptyList()
         _batchMode.value = false
-        _state.value = OcrUiState.BatchDone(pages.size, pages.joinToString("\n\n"))
+        _state.value = OcrUiState.BatchDone(pages, pages.joinToString("\n\n") { it.text })
     }
 
     fun clearBatch() {
@@ -108,8 +111,10 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
                     if (text.isBlank()) {
                         toast("인식된 텍스트가 없습니다.")
                     } else {
+                        val photoFile = done.historyId?.let { HistoryStore.photoFile(getApplication(), it) }
+                        val page = PdfSourcePage(text = text, photoFile = photoFile)
                         var count = 0
-                        _batchPages.update { list -> (list + text).also { count = it.size } }
+                        _batchPages.update { list -> (list + page).also { count = it.size } }
                         toast("${count}번째 페이지 추가됨")
                     }
                 } catch (e: CancellationException) {

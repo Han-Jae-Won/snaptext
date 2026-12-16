@@ -1,8 +1,15 @@
 package com.snaptext.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -18,13 +25,16 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.WrapText
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -34,11 +44,14 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,10 +68,19 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import com.snaptext.HistoryStore
+import com.snaptext.PdfContentMode
+import com.snaptext.PdfExporter
+import com.snaptext.PdfSourcePage
 import com.snaptext.ShareHelper
 import com.snaptext.ocr.OcrLanguage
 import com.snaptext.ocr.Pt
 import com.snaptext.ocr.joinLines
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.min
 
@@ -83,6 +105,7 @@ fun ResultScreen(
     var dragStart by remember { mutableStateOf<Offset?>(null) }
     var dragEnd by remember { mutableStateOf<Offset?>(null) }
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
+    var showPdfDialog by remember { mutableStateOf(false) }
     val image = remember(s.photo) { s.photo.asImageBitmap() }
 
     fun recompute(nextSelected: Set<Int>, nextMerge: Boolean) {
@@ -218,6 +241,13 @@ fun ResultScreen(
                         leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp)) },
                     )
                 }
+                if (text.isNotBlank()) {
+                    AssistChip(
+                        onClick = { onTextUsed(text); showPdfDialog = true },
+                        label = { Text("PDF") },
+                        leadingIcon = { Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    )
+                }
             }
 
             if (pieces.isEmpty()) {
@@ -247,9 +277,19 @@ fun ResultScreen(
             }
         }
     }
+
+    if (showPdfDialog) {
+        val photoFile = s.historyId?.let { HistoryStore.photoFile(context, it) }
+        PdfExportDialog(
+            pages = listOf(PdfSourcePage(text = text, photoFile = photoFile)),
+            editedText = text,
+            textEdited = text != r.text,
+            onDismiss = { showPdfDialog = false },
+        )
+    }
 }
 
-/** Displays merged text from multi-page batch capture. */
+/** Displays merged text from multi-page batch capture, with PDF export & share. */
 @Composable
 fun BatchResultScreen(
     s: OcrUiState.BatchDone,
@@ -257,6 +297,7 @@ fun BatchResultScreen(
 ) {
     val context = LocalContext.current
     var text by remember(s) { mutableStateOf(s.combinedText) }
+    var showPdfDialog by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).statusBarsPadding().navigationBarsPadding()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -273,7 +314,15 @@ fun BatchResultScreen(
             SmartActionChips(text)
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onClose, modifier = Modifier.weight(1f)) { Text("닫기") }
+                OutlinedButton(
+                    onClick = { showPdfDialog = true },
+                    enabled = text.isNotBlank() || s.pages.any { it.photoFile?.exists() == true },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("PDF")
+                }
                 Button(
                     onClick = { ShareHelper.copyToClipboard(context, text) },
                     enabled = text.isNotBlank(),
@@ -287,4 +336,135 @@ fun BatchResultScreen(
             }
         }
     }
+
+    if (showPdfDialog) {
+        PdfExportDialog(
+            pages = s.pages,
+            editedText = text,
+            textEdited = text != s.combinedText,
+            onDismiss = { showPdfDialog = false },
+        )
+    }
+}
+
+@Composable
+private fun PdfExportDialog(
+    pages: List<PdfSourcePage>,
+    editedText: String,
+    textEdited: Boolean,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val hasPhotos = remember(pages) { pages.any { it.photoFile?.exists() == true } }
+    var fileName by remember { mutableStateOf(PdfExporter.defaultBaseName()) }
+    var mode by remember { mutableStateOf(if (hasPhotos) PdfContentMode.PHOTO_AND_TEXT else PdfContentMode.TEXT_ONLY) }
+    var exporting by remember { mutableStateOf(false) }
+
+    fun doSave() {
+        if (exporting) return
+        exporting = true
+        scope.launch {
+            val savedName = withContext(Dispatchers.IO) {
+                PdfExporter.saveToDownloads(context, fileName, pages, editedText, textEdited, mode)
+            }
+            exporting = false
+            if (savedName != null) {
+                Toast.makeText(context, "다운로드/SnapText에 저장됨 · $savedName", Toast.LENGTH_LONG).show()
+                onDismiss()
+            } else {
+                Toast.makeText(context, "PDF 저장에 실패했어요.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    fun doShare() {
+        if (exporting) return
+        exporting = true
+        scope.launch {
+            val file = withContext(Dispatchers.IO) {
+                PdfExporter.createShareablePdf(context, fileName, pages, editedText, textEdited, mode)
+            }
+            exporting = false
+            if (file != null) {
+                onDismiss()
+                PdfExporter.sharePdf(context, file)
+            } else {
+                Toast.makeText(context, "PDF 생성에 실패했어요.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    val storagePermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            doSave()
+        } else {
+            Toast.makeText(context, "PDF를 저장하려면 저장소 권한이 필요해요.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!exporting) onDismiss() },
+        title = { Text("PDF로 저장") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = fileName,
+                    onValueChange = { fileName = it },
+                    label = { Text("파일 이름") },
+                    suffix = { Text(".pdf") },
+                    singleLine = true,
+                    enabled = !exporting,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(12.dp))
+                val modes = if (hasPhotos) PdfContentMode.entries else listOf(PdfContentMode.TEXT_ONLY)
+                modes.forEach { option ->
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clickable(enabled = !exporting) { mode = option }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = mode == option,
+                            onClick = { if (!exporting) mode = option },
+                        )
+                        Column {
+                            Text(option.label)
+                            Text(option.description, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                if (exporting) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text("PDF 만드는 중…", fontSize = 13.sp)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { doShare() }, enabled = !exporting) { Text("공유") }
+                Button(
+                    onClick = {
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+                            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                        } else {
+                            doSave()
+                        }
+                    },
+                    enabled = !exporting,
+                ) { Text("저장") }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !exporting) { Text("취소") }
+        },
+    )
 }
