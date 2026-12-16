@@ -3,6 +3,8 @@
 
     <uses-feature android:name="android.hardware.camera.any" />
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Needed only when the user invokes Google AI (Gemini API) summarization. -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <!-- Only needed to save photos to the gallery on Android 9 and older. -->
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"

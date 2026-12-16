@@ -1,15 +1,19 @@
 package com.snaptext.ui
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -21,12 +25,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -42,9 +52,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
+import com.snaptext.GeminiSummarizer
 import com.snaptext.OutputMode
 import com.snaptext.Settings
 import com.snaptext.ShareHelper
@@ -57,6 +70,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun SettingsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> Unit, onClose: () -> Unit) {
     var pickApp by remember { mutableStateOf(false) }
+    var editApiKey by remember { mutableStateOf(false) }
     BackHandler(onBack = onClose)
 
     Column(
@@ -96,6 +110,32 @@ fun SettingsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> Uni
             onCheckedChange = { checked -> onChange { it.copy(mergeParagraphs = checked) } },
         )
 
+        Section("Google AI 요약")
+        Row(
+            Modifier.fillMaxWidth().clickable { editApiKey = true }.padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                Icons.Filled.AutoAwesome,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(22.dp),
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Gemini API 키")
+                Text(
+                    if (settings.geminiApiKey.isNotBlank()) {
+                        "설정됨 · 앱 안에서 바로 AI 요약 (${GeminiSummarizer.DEFAULT_MODEL})"
+                    } else {
+                        "미설정 · 요약 버튼 누르면 Gemini 앱으로 보내기"
+                    },
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
         Section("화면 테마")
         ThemeMode.entries.forEach { t ->
             Choice(t.label, null, settings.theme == t) { onChange { it.copy(theme = t) } }
@@ -109,6 +149,85 @@ fun SettingsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> Uni
             pickApp = false
         },
         onDismiss = { pickApp = false },
+    )
+
+    if (editApiKey) GeminiApiKeyDialog(
+        currentKey = settings.geminiApiKey,
+        onSave = { key ->
+            onChange { it.copy(geminiApiKey = key.trim()) }
+            editApiKey = false
+        },
+        onDismiss = { editApiKey = false },
+    )
+}
+
+@Composable
+private fun GeminiApiKeyDialog(
+    currentKey: String,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    var key by remember(currentKey) { mutableStateOf(currentKey) }
+    var visible by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Gemini API 키") },
+        text = {
+            Column {
+                Text(
+                    "Google AI Studio에서 무료 API 키를 발급받아 입력하면 결과 화면과 연속 촬영 화면에서 바로 요약할 수 있어요.",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = key,
+                    onValueChange = { key = it },
+                    label = { Text("API 키") },
+                    placeholder = { Text("AIza...") },
+                    singleLine = true,
+                    visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { visible = !visible }) {
+                            Icon(
+                                if (visible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                contentDescription = if (visible) "숨기기" else "보기",
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(
+                        onClick = {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(GeminiSummarizer.AI_STUDIO_KEY_URL))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            runCatching { context.startActivity(intent) }
+                        },
+                    ) {
+                        Icon(Icons.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("무료 키 발급")
+                    }
+                    if (key.isNotEmpty()) {
+                        TextButton(onClick = { key = "" }) { Text("지우기") }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onSave(key) }) { Text("저장") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("취소") }
+        },
     )
 }
 

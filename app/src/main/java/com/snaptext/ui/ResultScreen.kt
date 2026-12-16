@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SelectAll
@@ -92,6 +93,7 @@ import kotlin.math.min
 fun ResultScreen(
     s: OcrUiState.Done,
     initialMergeParagraphs: Boolean,
+    geminiApiKey: String,
     onRetake: () -> Unit,
     onReRecognize: (OcrLanguage) -> Unit,
     onTextUsed: (String) -> Unit,
@@ -106,6 +108,7 @@ fun ResultScreen(
     var dragEnd by remember { mutableStateOf<Offset?>(null) }
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
     var showPdfDialog by remember { mutableStateOf(false) }
+    var showSummaryDialog by remember { mutableStateOf(false) }
     val image = remember(s.photo) { s.photo.asImageBitmap() }
 
     fun recompute(nextSelected: Set<Int>, nextMerge: Boolean) {
@@ -243,6 +246,11 @@ fun ResultScreen(
                 }
                 if (text.isNotBlank()) {
                     AssistChip(
+                        onClick = { onTextUsed(text); showSummaryDialog = true },
+                        label = { Text("AI 요약") },
+                        leadingIcon = { Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    )
+                    AssistChip(
                         onClick = { onTextUsed(text); showPdfDialog = true },
                         label = { Text("PDF") },
                         leadingIcon = { Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp)) },
@@ -287,22 +295,47 @@ fun ResultScreen(
             onDismiss = { showPdfDialog = false },
         )
     }
+
+    if (showSummaryDialog) {
+        AiSummaryDialog(
+            sourceText = text,
+            apiKey = geminiApiKey,
+            onApply = { summary ->
+                text = summary
+                onTextUsed(summary)
+            },
+            onDismiss = { showSummaryDialog = false },
+        )
+    }
 }
 
-/** Displays merged text from multi-page batch capture, with PDF export & share. */
+/** Displays merged text from multi-page batch capture, with AI summary and PDF export & share. */
 @Composable
 fun BatchResultScreen(
     s: OcrUiState.BatchDone,
+    geminiApiKey: String,
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
     var text by remember(s) { mutableStateOf(s.combinedText) }
     var showPdfDialog by remember { mutableStateOf(false) }
+    var showSummaryDialog by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).statusBarsPadding().navigationBarsPadding()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth().padding(end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로") }
-            Text("연속 촬영 결과 (${s.pageCount}장)", style = MaterialTheme.typography.titleLarge)
+            Text("연속 촬영 결과 (${s.pageCount}장)", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            TextButton(
+                onClick = { showSummaryDialog = true },
+                enabled = text.isNotBlank(),
+            ) {
+                Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("AI 요약")
+            }
         }
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
             OutlinedTextField(
@@ -343,6 +376,15 @@ fun BatchResultScreen(
             editedText = text,
             textEdited = text != s.combinedText,
             onDismiss = { showPdfDialog = false },
+        )
+    }
+
+    if (showSummaryDialog) {
+        AiSummaryDialog(
+            sourceText = text,
+            apiKey = geminiApiKey,
+            onApply = { summary -> text = summary },
+            onDismiss = { showSummaryDialog = false },
         )
     }
 }

@@ -445,6 +445,7 @@ private fun CameraContent(
                 ResultScreen(
                     s = s,
                     initialMergeParagraphs = settings.mergeParagraphs,
+                    geminiApiKey = settings.geminiApiKey,
                     onRetake = vm::reset,
                     onReRecognize = vm::reRecognize,
                     onTextUsed = { vm.updateHistoryText(s.historyId, it) },
@@ -452,7 +453,11 @@ private fun CameraContent(
             }
             is OcrUiState.BatchDone -> {
                 BackHandler(onBack = vm::reset)
-                BatchResultScreen(s = s, onClose = vm::reset)
+                BatchResultScreen(
+                    s = s,
+                    geminiApiKey = settings.geminiApiKey,
+                    onClose = vm::reset,
+                )
             }
             is OcrUiState.Error -> {
                 BackHandler(onBack = vm::reset)

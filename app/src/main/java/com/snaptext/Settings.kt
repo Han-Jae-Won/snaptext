@@ -25,6 +25,7 @@ data class Settings(
     val theme: ThemeMode = ThemeMode.SYSTEM,
     val livePreview: Boolean = true,
     val mergeParagraphs: Boolean = true,
+    val geminiApiKey: String = "",
     val onboarded: Boolean = false,
 )
 
@@ -48,6 +49,7 @@ class SettingsRepository private constructor(context: Context) {
         theme = enumOr(prefs.getString("theme", null), ThemeMode.SYSTEM),
         livePreview = prefs.getBoolean("livePreview", true),
         mergeParagraphs = prefs.getBoolean("mergeParagraphs", true),
+        geminiApiKey = prefs.getString("geminiApiKey", null).orEmpty(),
         onboarded = prefs.getBoolean("onboarded", false),
     )
 
@@ -61,9 +63,10 @@ class SettingsRepository private constructor(context: Context) {
             .putString("theme", s.theme.name)
             .putBoolean("livePreview", s.livePreview)
             .putBoolean("mergeParagraphs", s.mergeParagraphs)
+            .putString("geminiApiKey", s.geminiApiKey.trim())
             .putBoolean("onboarded", s.onboarded)
             .apply()
-        _settings.value = s
+        _settings.value = s.copy(geminiApiKey = s.geminiApiKey.trim())
     }
 
     private inline fun <reified E : Enum<E>> enumOr(name: String?, default: E): E =

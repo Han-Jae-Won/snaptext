@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.PushPin
@@ -61,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.snaptext.HistoryItem
 import com.snaptext.HistoryStore
 import com.snaptext.ShareHelper
@@ -157,7 +159,9 @@ private fun HistoryDetail(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val settings by vm.settings.collectAsStateWithLifecycle()
     var saving by remember { mutableStateOf(false) }
+    var showSummary by remember { mutableStateOf(false) }
     var text by remember(item.id) { mutableStateOf("") }
     LaunchedEffect(item.id) { text = withContext(Dispatchers.IO) { item.text } }
     val photo by produceState<Bitmap?>(null, item.id) {
@@ -183,6 +187,16 @@ private fun HistoryDetail(
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로") }
             Text(formatDate(item.id), modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            IconButton(
+                onClick = { showSummary = true },
+                enabled = text.isNotBlank(),
+            ) {
+                Icon(
+                    Icons.Filled.AutoAwesome,
+                    contentDescription = "AI 요약",
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
             IconButton(onClick = { vm.togglePinHistory(item.id) }) {
                 Icon(
                     if (item.pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
@@ -218,6 +232,18 @@ private fun HistoryDetail(
                 Button(onClick = { vm.updateHistoryText(item.id, text); ShareHelper.openShareSheet(context, text) }, modifier = Modifier.weight(1f)) { Text("공유") }
             }
         }
+    }
+
+    if (showSummary) {
+        AiSummaryDialog(
+            sourceText = text,
+            apiKey = settings.geminiApiKey,
+            onApply = { summary ->
+                text = summary
+                vm.updateHistoryText(item.id, summary)
+            },
+            onDismiss = { showSummary = false },
+        )
     }
 }
 
