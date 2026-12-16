@@ -16,6 +16,7 @@ import com.snaptext.ocr.MlKitOcr
 import com.snaptext.Settings
 import com.snaptext.SettingsRepository
 import com.snaptext.ShareHelper
+import com.snaptext.ocr.OcrLanguage
 import com.snaptext.ocr.OcrResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -30,7 +31,14 @@ import kotlin.math.max
 sealed interface OcrUiState {
     data object Idle : OcrUiState
     data object Processing : OcrUiState
-    data class Done(val result: OcrResult, val photo: Bitmap, val captureMs: Long, val historyId: Long?) : OcrUiState
+    data class Done(
+        val result: OcrResult,
+        val photo: Bitmap,
+        val historyId: Long?,
+        val language: OcrLanguage,
+        val reRecognizing: Boolean = false,
+    ) : OcrUiState
+    data class BatchDone(val pageCount: Int, val combinedText: String) : OcrUiState
     data class Error(val message: String) : OcrUiState
 }
 
@@ -53,25 +61,73 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         refreshHistory()
     }
 
-    /** Shots still being read in the background ("바로 복사" / "앱으로 보내기" modes). */
+    /** Shots still being read in the background ("바로 복사" / "앱으로 보내기" / "연속 촬영" modes). */
     private val _pending = MutableStateFlow(0)
     val pending: StateFlow<Int> = _pending
 
+    /** Multi-page batch capture mode. */
+    private val _batchMode = MutableStateFlow(false)
+    val batchMode: StateFlow<Boolean> = _batchMode
+
+    private val _batchPages = MutableStateFlow<List<String>>(emptyList())
+    val batchPages: StateFlow<List<String>> = _batchPages
+
     private var foreground: Job? = null
 
-    /** In the quick modes OCR runs in the background, so the camera stays free for the next shot. */
-    private val runsInBackground get() = settings.value.output != OutputMode.RESULT
+    /** In quick or batch modes OCR runs in the background, so the camera stays free for the next shot. */
+    private val runsInBackground get() = _batchMode.value || settings.value.output != OutputMode.RESULT
+
+    fun toggleBatchMode() {
+        _batchMode.update { !it }
+    }
+
+    fun finishBatch() {
+        val pages = _batchPages.value
+        if (pages.isEmpty()) return
+        _batchPages.value = emptyList()
+        _batchMode.value = false
+        _state.value = OcrUiState.BatchDone(pages.size, pages.joinToString("\n\n"))
+    }
+
+    fun clearBatch() {
+        _batchPages.value = emptyList()
+        _batchMode.value = false
+    }
 
     fun onCaptureStarted() {
         if (!runsInBackground) _state.value = OcrUiState.Processing
     }
 
-    fun process(bitmap: Bitmap, captureMs: Long) {
+    fun process(bitmap: Bitmap) {
+        if (_batchMode.value) {
+            _pending.update { it + 1 }
+            viewModelScope.launch {
+                try {
+                    val done = recognize(bitmap)
+                    val text = done.result.text
+                    if (text.isBlank()) {
+                        toast("인식된 텍스트가 없습니다.")
+                    } else {
+                        var count = 0
+                        _batchPages.update { list -> (list + text).also { count = it.size } }
+                        toast("${count}번째 페이지 추가됨")
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    Log.e(TAG, "Batch OCR failed", e)
+                    toast("인식 실패: ${e.javaClass.simpleName} ${e.message.orEmpty()}")
+                } finally {
+                    _pending.update { it - 1 }
+                }
+            }
+            return
+        }
         if (runsInBackground) {
             _pending.update { it + 1 }
             viewModelScope.launch {
                 try {
-                    val done = recognize(bitmap, captureMs)
+                    val done = recognize(bitmap)
                     runCatching { deliverQuick(done) }.onFailure {
                         Log.e(TAG, "deliver failed", it)
                         toast("복사/보내기 실패: ${it.javaClass.simpleName} ${it.message.orEmpty()}")
@@ -91,11 +147,60 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         foreground?.cancel()
         foreground = viewModelScope.launch {
             _state.value = try {
-                recognize(bitmap, captureMs)
+                recognize(bitmap)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
                 Log.e(TAG, "OCR failed", e)
+                OcrUiState.Error(e.message ?: e.toString())
+            }
+        }
+    }
+
+    /** Re-runs OCR on the current result photo with another language model. */
+    fun reRecognize(lang: OcrLanguage) {
+        val current = _state.value as? OcrUiState.Done ?: return
+        if (current.reRecognizing) return
+        _state.value = current.copy(reRecognizing = true)
+        foreground?.cancel()
+        foreground = viewModelScope.launch {
+            try {
+                val result = MlKitOcr.recognize(current.photo, lang, settings.value.mergeParagraphs)
+                if (current.historyId != null && result.text.isNotBlank()) {
+                    withContext(Dispatchers.IO) { history.updateText(current.historyId, result.text) }
+                    refreshHistory()
+                }
+                _state.value = current.copy(result = result, language = lang, reRecognizing = false)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Log.e(TAG, "Re-OCR failed", e)
+                _state.value = current.copy(reRecognizing = false)
+                toast("다시 읽기 실패: ${e.message ?: e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    /** Opens a saved history photo in ResultScreen with fresh OCR boxes for box selection or re-recognition. */
+    fun openHistoryInResult(item: HistoryItem) {
+        _state.value = OcrUiState.Processing
+        foreground?.cancel()
+        foreground = viewModelScope.launch {
+            _state.value = try {
+                val bitmap = withContext(Dispatchers.IO) {
+                    HistoryStore.thumbnail(item.photo, maxSide = MAX_IMPORT_SIDE)
+                }
+                if (bitmap == null) {
+                    OcrUiState.Error("저장된 사진을 열 수 없어요.")
+                } else {
+                    val lang = settings.value.language
+                    val result = MlKitOcr.recognize(bitmap, lang, settings.value.mergeParagraphs)
+                    OcrUiState.Done(result, bitmap, item.id, lang)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Log.e(TAG, "History re-OCR failed", e)
                 OcrUiState.Error(e.message ?: e.toString())
             }
         }
@@ -108,14 +213,15 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = OcrUiState.Idle
     }
 
-    private suspend fun recognize(bitmap: Bitmap, captureMs: Long): OcrUiState.Done {
-        val result = MlKitOcr.recognize(bitmap, settings.value.language)
-        Log.i(TAG, "OCR ${result.timings} boxes=${result.boxCount} size=${result.imageWidth}x${result.imageHeight}\n${result.text}")
+    private suspend fun recognize(bitmap: Bitmap): OcrUiState.Done {
+        val s = settings.value
+        val result = MlKitOcr.recognize(bitmap, s.language, s.mergeParagraphs)
+        Log.i(TAG, "OCR ${result.elapsedMs}ms boxes=${result.boxCount} size=${result.imageWidth}x${result.imageHeight}\n${result.text}")
         val id = if (result.text.isNotBlank()) {
             withContext(Dispatchers.IO) { runCatching { history.save(bitmap, result.text) }.getOrNull() }
         } else null
         refreshHistory()
-        return OcrUiState.Done(result, bitmap, captureMs, id)
+        return OcrUiState.Done(result, bitmap, id, s.language)
     }
 
     private fun deliverQuick(done: OcrUiState.Done) {
@@ -140,7 +246,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         onCaptureStarted()
         viewModelScope.launch {
             val bitmap = withContext(Dispatchers.IO) { runCatching { decode(uri) }.getOrNull() }
-            if (bitmap == null) _state.value = OcrUiState.Error("이미지를 열 수 없어요.") else process(bitmap, 0)
+            if (bitmap == null) _state.value = OcrUiState.Error("이미지를 열 수 없어요.") else process(bitmap)
         }
     }
 
@@ -156,7 +262,13 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         } else {
-            resolver.openInputStream(uri).use { BitmapFactory.decodeStream(it) } ?: error("decode failed")
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            var sample = 1
+            val longest = max(bounds.outWidth, bounds.outHeight)
+            while (longest > 0 && longest / sample > MAX_IMPORT_SIDE) sample *= 2
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) } ?: error("decode failed")
         }
     }
 
@@ -167,6 +279,10 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteHistory(id: Long) {
         viewModelScope.launch(Dispatchers.IO) { history.delete(id); refreshHistory() }
+    }
+
+    fun togglePinHistory(id: Long) {
+        viewModelScope.launch(Dispatchers.IO) { history.togglePin(id); refreshHistory() }
     }
 
     private fun refreshHistory() {

@@ -1,3 +1,10 @@
 <resources>
     <string name="app_name">스냅텍스트</string>
+    <string name="tile_scan_label">글자 스캔</string>
+    <string name="shortcut_scan_short">바로 촬영</string>
+    <string name="shortcut_scan_long">카메라로 글자 읽기</string>
+    <string name="shortcut_quick_copy_short">바로 복사</string>
+    <string name="shortcut_quick_copy_long">찍자마자 클립보드 복사</string>
+    <string name="shortcut_gallery_short">갤러리 읽기</string>
+    <string name="shortcut_gallery_long">갤러리 사진에서 글자 읽기</string>
 </resources>

@@ -10,6 +10,13 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
+/** Lightweight live-preview detection result in upright image coordinates. */
+data class LiveScanResult(
+    val boxes: List<TextBox>,
+    val imageWidth: Int,
+    val imageHeight: Int,
+)
+
 /** Google ML Kit on-device text recognition (bundled models, works offline). */
 object MlKitOcr {
     // Korean model also reads Latin letters and digits.
@@ -17,7 +24,7 @@ object MlKitOcr {
     // Latin-only model: no Hangul guesses, better for codes, receipts and account numbers.
     private val latin by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
 
-    suspend fun recognize(src: Bitmap, lang: OcrLanguage): OcrResult {
+    suspend fun recognize(src: Bitmap, lang: OcrLanguage, mergeParagraphs: Boolean = true): OcrResult {
         val t0 = SystemClock.elapsedRealtime()
         val client = if (lang == OcrLanguage.ENGLISH) latin else korean
         val text = suspendCancellableCoroutine { cont ->
@@ -32,12 +39,39 @@ object MlKitOcr {
         }
         val ms = SystemClock.elapsedRealtime() - t0
         return OcrResult(
-            text = joinLines(pieces.map { it.box to it.text }, mergeParagraphs = true).trim(),
+            text = joinLines(pieces.map { it.box to it.text }, mergeParagraphs = mergeParagraphs).trim(),
             pieces = pieces,
             boxCount = pieces.size,
             imageWidth = src.width,
             imageHeight = src.height,
-            timings = OcrTimings(0, 0, ms, ms),
+            elapsedMs = ms,
         )
+    }
+
+    /** Fast non-blocking box detection for CameraX ImageAnalysis live preview. */
+    fun detectLiveAsync(
+        bitmap: Bitmap,
+        rotationDegrees: Int,
+        lang: OcrLanguage,
+        onResult: (LiveScanResult) -> Unit,
+        onComplete: () -> Unit,
+    ) {
+        val client = if (lang == OcrLanguage.ENGLISH) latin else korean
+        val rotated = rotationDegrees == 90 || rotationDegrees == 270
+        val uprightW = if (rotated) bitmap.height else bitmap.width
+        val uprightH = if (rotated) bitmap.width else bitmap.height
+        client.process(InputImage.fromBitmap(bitmap, rotationDegrees))
+            .addOnSuccessListener { text ->
+                val boxes = text.textBlocks.flatMap { it.lines }.mapNotNull { line ->
+                    val pts = line.cornerPoints ?: return@mapNotNull null
+                    if (pts.size != 4 || line.text.isBlank()) return@mapNotNull null
+                    TextBox(pts.map { Pt(it.x.toFloat(), it.y.toFloat()) }, line.confidence)
+                }
+                onResult(LiveScanResult(boxes, uprightW, uprightH))
+            }
+            .addOnCompleteListener {
+                bitmap.recycle()
+                onComplete()
+            }
     }
 }

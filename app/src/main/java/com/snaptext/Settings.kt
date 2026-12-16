@@ -23,6 +23,8 @@ data class Settings(
     val targetLabel: String? = null,
     val language: OcrLanguage = OcrLanguage.KOREAN,
     val theme: ThemeMode = ThemeMode.SYSTEM,
+    val livePreview: Boolean = true,
+    val mergeParagraphs: Boolean = true,
     val onboarded: Boolean = false,
 )
 
@@ -44,6 +46,8 @@ class SettingsRepository private constructor(context: Context) {
         targetLabel = prefs.getString("targetLabel", null),
         language = enumOr(prefs.getString("language", null), OcrLanguage.KOREAN),
         theme = enumOr(prefs.getString("theme", null), ThemeMode.SYSTEM),
+        livePreview = prefs.getBoolean("livePreview", true),
+        mergeParagraphs = prefs.getBoolean("mergeParagraphs", true),
         onboarded = prefs.getBoolean("onboarded", false),
     )
 
@@ -55,6 +59,8 @@ class SettingsRepository private constructor(context: Context) {
             .putString("targetLabel", s.targetLabel)
             .putString("language", s.language.name)
             .putString("theme", s.theme.name)
+            .putBoolean("livePreview", s.livePreview)
+            .putBoolean("mergeParagraphs", s.mergeParagraphs)
             .putBoolean("onboarded", s.onboarded)
             .apply()
         _settings.value = s

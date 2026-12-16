@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,20 +22,24 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -46,6 +51,8 @@ import com.snaptext.ShareHelper
 import com.snaptext.ThemeMode
 import com.snaptext.label
 import com.snaptext.ocr.OcrLanguage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable
 fun SettingsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> Unit, onClose: () -> Unit) {
@@ -74,6 +81,20 @@ fun SettingsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> Uni
             val sub = if (lang == OcrLanguage.ENGLISH) "영수증, 코드, 계좌번호처럼 영어·숫자만 있을 때 쓰세요" else null
             Choice(lang.label, sub, settings.language == lang) { onChange { it.copy(language = lang) } }
         }
+
+        Section("카메라 · 텍스트")
+        ToggleRow(
+            title = "실시간 글자 감지",
+            subtitle = "찍기 전에 화면에서 읽히는 글자 영역을 미리 표시해요",
+            checked = settings.livePreview,
+            onCheckedChange = { checked -> onChange { it.copy(livePreview = checked) } },
+        )
+        ToggleRow(
+            title = "기본 문단 합치기",
+            subtitle = "줄 끝에서 끊긴 문장을 자동으로 한 줄로 이어 붙여요",
+            checked = settings.mergeParagraphs,
+            onCheckedChange = { checked -> onChange { it.copy(mergeParagraphs = checked) } },
+        )
 
         Section("화면 테마")
         ThemeMode.entries.forEach { t ->
@@ -116,25 +137,55 @@ private fun Choice(title: String, subtitle: String?, selected: Boolean, onClick:
 }
 
 @Composable
+private fun ToggleRow(title: String, subtitle: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable { onCheckedChange(!checked) }.padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title)
+            Text(subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
 private fun AppPicker(onPick: (com.snaptext.ShareTarget) -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    val targets = remember { ShareHelper.textTargets(context) }
+    val targets by produceState<List<Pair<com.snaptext.ShareTarget, ImageBitmap?>>?>(null, context) {
+        value = withContext(Dispatchers.IO) {
+            ShareHelper.textTargets(context).map { target ->
+                val icon = runCatching { target.icon?.toBitmap(96, 96)?.asImageBitmap() }.getOrNull()
+                target to icon
+            }
+        }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("보낼 앱") },
         text = {
-            LazyColumn {
-                items(targets, key = { it.packageName }) { t ->
-                    Row(
-                        Modifier.fillMaxWidth().clickable { onPick(t) }.padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        val icon = remember(t.packageName) { t.icon?.toBitmap(96, 96)?.asImageBitmap() }
-                        if (icon != null) Image(icon, contentDescription = null, modifier = Modifier.size(32.dp))
-                        Spacer(Modifier.width(12.dp))
-                        Text(t.label)
+            when (val list = targets) {
+                null -> Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+                else -> if (list.isEmpty()) {
+                    Text("텍스트를 보낼 수 있는 앱이 없어요.")
+                } else {
+                    LazyColumn {
+                        items(list, key = { it.first.packageName }) { (t, icon) ->
+                            Row(
+                                Modifier.fillMaxWidth().clickable { onPick(t) }.padding(vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (icon != null) Image(icon, contentDescription = null, modifier = Modifier.size(32.dp))
+                                Spacer(Modifier.width(12.dp))
+                                Text(t.label)
+                            }
+                            HorizontalDivider()
+                        }
                     }
-                    HorizontalDivider()
                 }
             }
         },

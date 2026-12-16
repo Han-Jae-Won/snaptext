@@ -6,12 +6,15 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.os.SystemClock
+import android.util.Range
 import android.util.Size
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
@@ -38,25 +41,32 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Brightness6
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.activity.result.PickVisualMediaRequest
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -65,6 +75,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -76,10 +87,24 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.snaptext.IncomingImage
+import com.snaptext.LaunchAction
 import com.snaptext.OutputMode
 import com.snaptext.ShutterKey
+import com.snaptext.ocr.LiveScanResult
+import com.snaptext.ocr.MlKitOcr
 import com.snaptext.ocr.OcrLanguage
-import androidx.compose.material.icons.filled.Settings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asExecutor
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+private enum class LightMode {
+    OFF,
+    FLASH,
+    TORCH,
+}
 
 @Composable
 fun CameraScreen(vm: OcrViewModel = viewModel()) {
@@ -90,108 +115,109 @@ fun CameraScreen(vm: OcrViewModel = viewModel()) {
         )
     }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hasPermission = it }
-    LaunchedEffect(Unit) { if (!hasPermission) launcher.launch(Manifest.permission.CAMERA) }
+    LaunchedEffect(Unit) {
+        val skippingCamera = IncomingImage.uri.value != null || LaunchAction.pending.value == LaunchAction.ACTION_OPEN_GALLERY
+        if (!hasPermission && !skippingCamera) launcher.launch(Manifest.permission.CAMERA)
+    }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        if (hasPermission) {
-            CameraContent(vm)
-        } else {
-            Column(
-                Modifier.align(Alignment.Center).padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text("문서를 찍으려면 카메라 권한이 필요해요.", color = Color.White)
-                Spacer(Modifier.height(12.dp))
-                Button(onClick = { launcher.launch(Manifest.permission.CAMERA) }) { Text("권한 허용") }
-            }
-        }
+        CameraContent(
+            vm = vm,
+            hasPermission = hasPermission,
+            onRequestPermission = { launcher.launch(Manifest.permission.CAMERA) },
+        )
     }
 }
 
-@SuppressLint("ClickableViewAccessibility")
 @Composable
-private fun CameraContent(vm: OcrViewModel) {
+private fun CameraContent(
+    vm: OcrViewModel,
+    hasPermission: Boolean,
+    onRequestPermission: () -> Unit,
+) {
     val context = LocalContext.current
     val view = LocalView.current
-    val lifecycleOwner = LocalLifecycleOwner.current
     val state by vm.state.collectAsStateWithLifecycle()
-    var flashOn by remember { mutableStateOf(false) }
-    var focusPoint by remember { mutableStateOf<Offset?>(null) }
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val historyItems by vm.historyItems.collectAsStateWithLifecycle()
+    val pending by vm.pending.collectAsStateWithLifecycle()
+    val batchMode by vm.batchMode.collectAsStateWithLifecycle()
+    val batchPages by vm.batchPages.collectAsStateWithLifecycle()
+
+    var lightMode by remember { mutableStateOf(LightMode.OFF) }
+    var showExposure by remember { mutableStateOf(false) }
+    var exposureRange by remember { mutableStateOf<Range<Int>?>(null) }
+    var exposureIndex by remember { mutableIntStateOf(0) }
+    var liveScan by remember { mutableStateOf<LiveScanResult?>(null) }
     var showHistory by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
-    val settings by vm.settings.collectAsStateWithLifecycle()
+    var cameraController by remember { mutableStateOf<LifecycleCameraController?>(null) }
+
+    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) vm.processUri(uri)
+    }
+
+    // Handle images shared from other apps ("공유 → 스냅텍스트").
     val incoming by IncomingImage.uri.collectAsStateWithLifecycle()
     LaunchedEffect(incoming) {
         incoming?.let { uri ->
             IncomingImage.uri.value = null
-            showHistory = false; showSettings = false
+            showHistory = false
+            showSettings = false
             vm.processUri(uri)
         }
     }
-    val historyItems by vm.historyItems.collectAsStateWithLifecycle()
-    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) vm.processUri(uri)
-    }
-    val focusAnim = remember { Animatable(0f) }
 
-    // LifecycleCameraController gives tap-to-focus and pinch-to-zoom on the PreviewView for free.
-    val controller = remember {
-        LifecycleCameraController(context).apply {
-            setEnabledUseCases(CameraController.IMAGE_CAPTURE)
-            imageCaptureMode = ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY
-            imageCaptureResolutionSelector = ResolutionSelector.Builder()
-                .setResolutionStrategy(
-                    ResolutionStrategy(Size(2560, 1920), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER),
-                )
-                .build()
-            isTapToFocusEnabled = true
-            isPinchToZoomEnabled = true
-        }
-    }
-    val previewView = remember {
-        PreviewView(context).apply {
-            scaleType = PreviewView.ScaleType.FILL_CENTER
-            this.controller = controller
-            // Remember where the user tapped so we can draw a focus ring; return false so
-            // PreviewView still handles the tap (focus) and pinch (zoom) itself.
-            setOnTouchListener { _, e ->
-                if (e.action == MotionEvent.ACTION_UP && e.pointerCount == 1) focusPoint = Offset(e.x, e.y)
-                false
+    // Handle Quick Settings tile & launcher shortcut actions.
+    val launchAction by LaunchAction.pending.collectAsStateWithLifecycle()
+    LaunchedEffect(launchAction) {
+        launchAction?.let { action ->
+            LaunchAction.pending.value = null
+            showHistory = false
+            showSettings = false
+            vm.reset()
+            when (action) {
+                LaunchAction.ACTION_OPEN_GALLERY ->
+                    pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                LaunchAction.ACTION_QUICK_COPY ->
+                    vm.updateSettings { it.copy(output = OutputMode.AUTO_COPY) }
+                LaunchAction.ACTION_SCAN -> Unit
             }
         }
     }
 
-    DisposableEffect(lifecycleOwner) {
-        controller.bindToLifecycle(lifecycleOwner)
-        onDispose { controller.unbind() }
-    }
-    LaunchedEffect(flashOn) {
-        controller.imageCaptureFlashMode = if (flashOn) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
-    }
-    LaunchedEffect(focusPoint) {
-        if (focusPoint != null) {
-            focusAnim.snapTo(1f)
-            focusAnim.animateTo(0f, tween(900))
-        }
+    val mainExecutor = remember(context) { ContextCompat.getMainExecutor(context) }
+    val captureExecutor = remember { Dispatchers.Default.asExecutor() }
+    val busy = state is OcrUiState.Processing
+    val cameraVisible = hasPermission && state is OcrUiState.Idle && !showHistory && !showSettings && settings.onboarded
+    val liveScanActive = cameraVisible && settings.livePreview
+
+    LaunchedEffect(liveScanActive) {
+        if (!liveScanActive) liveScan = null
     }
 
-    val busy = state is OcrUiState.Processing
     val shoot = rememberUpdatedState {
-        if (!busy && state !is OcrUiState.Done) {
+        val activeController = cameraController
+        if (activeController != null && !busy && state !is OcrUiState.Done && state !is OcrUiState.BatchDone) {
             view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-            val t0 = SystemClock.elapsedRealtime()
             vm.onCaptureStarted()
-            controller.takePicture(
-                ContextCompat.getMainExecutor(context),
+            activeController.takePicture(
+                captureExecutor,
                 object : ImageCapture.OnImageCapturedCallback() {
                     override fun onCaptureSuccess(image: ImageProxy) {
-                        val bitmap = image.toUprightBitmap()
-                        image.close()
-                        vm.process(bitmap, SystemClock.elapsedRealtime() - t0)
+                        val bitmap = try {
+                            image.toUprightBitmap()
+                        } catch (t: Throwable) {
+                            mainExecutor.execute { vm.onError("이미지 처리 실패: ${t.message ?: t.javaClass.simpleName}") }
+                            return
+                        } finally {
+                            image.close()
+                        }
+                        mainExecutor.execute { vm.process(bitmap) }
                     }
 
                     override fun onError(exception: ImageCaptureException) {
-                        vm.onError("촬영 실패: ${exception.message}")
+                        mainExecutor.execute { vm.onError("촬영 실패: ${exception.message}") }
                     }
                 },
             )
@@ -199,60 +225,144 @@ private fun CameraContent(vm: OcrViewModel) {
     }
 
     // Volume keys act as a shutter while the camera is showing.
-    DisposableEffect(Unit) {
-        ShutterKey.enabled = true
+    val canShootByKey by rememberUpdatedState(cameraVisible)
+    DisposableEffect(hasPermission) {
+        ShutterKey.enabled = hasPermission
         onDispose { ShutterKey.enabled = false }
     }
-    LaunchedEffect(Unit) { ShutterKey.events.collect { if (!showHistory && !showSettings) shoot.value() } }
+    LaunchedEffect(Unit) { ShutterKey.events.collect { if (canShootByKey) shoot.value() } }
 
     Box(Modifier.fillMaxSize()) {
-        AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
-
-        // Focus ring
-        focusPoint?.let { p ->
-            val alpha = focusAnim.value
-            if (alpha > 0f) {
-                Canvas(Modifier.fillMaxSize()) {
-                    drawCircle(Color.White.copy(alpha = alpha), radius = 36.dp.toPx(), center = p, style = Stroke(2.dp.toPx()))
-                }
+        if (hasPermission) {
+            CameraPreviewLayer(
+                lightMode = lightMode,
+                torchAllowed = cameraVisible,
+                exposureIndex = exposureIndex,
+                liveScanActive = liveScanActive,
+                language = settings.language,
+                liveScan = liveScan,
+                onLiveScan = { liveScan = it },
+                onExposureRangeChanged = { range ->
+                    exposureRange = range
+                    if (range != null) exposureIndex = exposureIndex.coerceIn(range.lower, range.upper)
+                },
+                onControllerChanged = { cameraController = it },
+            )
+        } else {
+            Column(
+                Modifier.align(Alignment.Center).padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text("문서를 찍으려면 카메라 권한이 필요해요.", color = Color.White)
+                Spacer(Modifier.height(12.dp))
+                Button(onClick = onRequestPermission) { Text("권한 허용") }
             }
         }
 
         // Top bar
-        Row(
-            Modifier.fillMaxWidth().statusBarsPadding().padding(8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = { flashOn = !flashOn }) {
-                Icon(
-                    if (flashOn) Icons.Filled.FlashOn else Icons.Filled.FlashOff,
-                    contentDescription = "플래시",
-                    tint = Color.White,
-                )
+        Column(Modifier.fillMaxWidth().statusBarsPadding().padding(8.dp)) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (hasPermission) {
+                        IconButton(onClick = {
+                            lightMode = when (lightMode) {
+                                LightMode.OFF -> LightMode.FLASH
+                                LightMode.FLASH -> LightMode.TORCH
+                                LightMode.TORCH -> LightMode.OFF
+                            }
+                        }) {
+                            Icon(
+                                when (lightMode) {
+                                    LightMode.OFF -> Icons.Filled.FlashOff
+                                    LightMode.FLASH -> Icons.Filled.FlashOn
+                                    LightMode.TORCH -> Icons.Filled.FlashlightOn
+                                },
+                                contentDescription = when (lightMode) {
+                                    LightMode.OFF -> "플래시 꺼짐"
+                                    LightMode.FLASH -> "플래시 켜짐"
+                                    LightMode.TORCH -> "손전등 켜짐"
+                                },
+                                tint = if (lightMode == LightMode.TORCH) Color(0xFFFFD54F) else Color.White,
+                            )
+                        }
+                        if (exposureRange != null) {
+                            IconButton(onClick = { showExposure = !showExposure }) {
+                                Icon(
+                                    Icons.Filled.Brightness6,
+                                    contentDescription = "밝기 조절",
+                                    tint = if (showExposure || exposureIndex != 0) Color(0xFFFFD54F) else Color.White,
+                                )
+                            }
+                        }
+                    } else {
+                        Spacer(Modifier.size(48.dp))
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (hasPermission) {
+                        Text(
+                            if (batchMode) "연속 ON" else "연속",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            modifier = Modifier
+                                .background(
+                                    if (batchMode) MaterialTheme.colorScheme.primary else Color(0x88000000),
+                                    RoundedCornerShape(12.dp),
+                                )
+                                .clickable { vm.toggleBatchMode() }
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+                    // Current output mode badge; tap to change.
+                    Text(
+                        when (settings.output) {
+                            OutputMode.RESULT -> "결과 보기"
+                            OutputMode.AUTO_COPY -> "바로 복사"
+                            OutputMode.APP -> "${settings.targetLabel ?: "앱"}(으)로 보내기"
+                        } + if (settings.language == OcrLanguage.ENGLISH) " · 영문" else "",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        modifier = Modifier.background(Color(0x88000000), RoundedCornerShape(12.dp))
+                            .clickable { showSettings = true }
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                    )
+                    IconButton(onClick = { showSettings = true }) {
+                        Icon(Icons.Filled.Settings, contentDescription = "설정", tint = Color.White)
+                    }
+                }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                // Current output mode badge; tap to change.
-                Text(
-                    when (settings.output) {
-                        OutputMode.RESULT -> "결과 보기"
-                        OutputMode.AUTO_COPY -> "바로 복사"
-                        OutputMode.APP -> "${settings.targetLabel ?: "앱"}(으)로 보내기"
-                    } + if (settings.language == OcrLanguage.ENGLISH) " · 영문" else "",
-                    color = Color.White,
-                    fontSize = 12.sp,
-                    modifier = Modifier.background(Color(0x88000000), RoundedCornerShape(12.dp))
-                        .clickable { showSettings = true }
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                )
-                IconButton(onClick = { showSettings = true }) {
-                    Icon(Icons.Filled.Settings, contentDescription = "설정", tint = Color.White)
+
+            // Compact exposure compensation slider
+            val range = exposureRange
+            if (hasPermission && showExposure && range != null) {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                        .background(Color(0x99000000), RoundedCornerShape(16.dp))
+                        .padding(horizontal = 12.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("밝기", color = Color.White, fontSize = 12.sp)
+                    Spacer(Modifier.width(8.dp))
+                    Slider(
+                        value = exposureIndex.toFloat(),
+                        onValueChange = { exposureIndex = it.roundToInt().coerceIn(range.lower, range.upper) },
+                        valueRange = range.lower.toFloat()..range.upper.toFloat(),
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { exposureIndex = 0 }) {
+                        Text("0", color = Color.White, fontSize = 12.sp)
+                    }
                 }
             }
         }
 
-        // Background reads in progress (quick modes): the camera stays usable meanwhile.
-        val pending by vm.pending.collectAsStateWithLifecycle()
+        // Status pill: background OCR progress or live preview line count
+        val liveCount = liveScan?.boxes?.size ?: 0
         if (pending > 0) {
             Row(
                 Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 60.dp)
@@ -264,17 +374,45 @@ private fun CameraContent(vm: OcrViewModel) {
                 Spacer(Modifier.size(8.dp))
                 Text(if (pending == 1) "읽는 중…" else "읽는 중… ${pending}장", color = Color.White, fontSize = 12.sp)
             }
+        } else if (liveScanActive && liveCount > 0 && !showExposure) {
+            Text(
+                "글자 ${liveCount}줄 감지됨",
+                color = Color(0xFFB3E5FC),
+                fontSize = 12.sp,
+                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 60.dp)
+                    .background(Color(0x88000000), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
+            )
+        }
+
+        // Multi-page batch bar above shutter
+        if (batchPages.isNotEmpty()) {
+            Row(
+                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 124.dp)
+                    .background(Color(0xCC111111), RoundedCornerShape(24.dp))
+                    .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("${batchPages.size}장 모임", color = Color.White, fontSize = 13.sp)
+                Spacer(Modifier.width(8.dp))
+                Button(onClick = vm::finishBatch) { Text("합쳐서 보기") }
+                IconButton(onClick = vm::clearBatch) {
+                    Icon(Icons.Filled.Close, contentDescription = "모은 페이지 지우기", tint = Color.White)
+                }
+            }
         }
 
         // Shutter
-        Box(
-            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 32.dp)
-                .size(76.dp)
-                .border(4.dp, Color.White, CircleShape)
-                .padding(6.dp)
-                .background(if (busy) Color.Gray else Color.White, CircleShape)
-                .clickable(enabled = !busy) { shoot.value() },
-        )
+        if (hasPermission) {
+            Box(
+                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 32.dp)
+                    .size(76.dp)
+                    .border(4.dp, if (batchMode) MaterialTheme.colorScheme.primary else Color.White, CircleShape)
+                    .padding(6.dp)
+                    .background(if (busy) Color.Gray else Color.White, CircleShape)
+                    .clickable(enabled = !busy) { shoot.value() },
+            )
+        }
         // Gallery (left) and history (right) beside the shutter
         Row(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding()
@@ -305,10 +443,16 @@ private fun CameraContent(vm: OcrViewModel) {
             is OcrUiState.Done -> {
                 BackHandler(onBack = vm::reset)
                 ResultScreen(
-                    s,
+                    s = s,
+                    initialMergeParagraphs = settings.mergeParagraphs,
                     onRetake = vm::reset,
+                    onReRecognize = vm::reRecognize,
                     onTextUsed = { vm.updateHistoryText(s.historyId, it) },
                 )
+            }
+            is OcrUiState.BatchDone -> {
+                BackHandler(onBack = vm::reset)
+                BatchResultScreen(s = s, onClose = vm::reset)
             }
             is OcrUiState.Error -> {
                 BackHandler(onBack = vm::reset)
@@ -325,7 +469,17 @@ private fun CameraContent(vm: OcrViewModel) {
             OcrUiState.Idle -> Unit
         }
 
-        if (showHistory) HistoryScreen(vm, historyItems, onClose = { showHistory = false })
+        if (showHistory) {
+            HistoryScreen(
+                vm = vm,
+                items = historyItems,
+                onReopen = { item ->
+                    showHistory = false
+                    vm.openHistoryInResult(item)
+                },
+                onClose = { showHistory = false },
+            )
+        }
         if (showSettings) SettingsScreen(settings, onChange = vm::updateSettings, onClose = { showSettings = false })
         if (!settings.onboarded) Onboarding(onDone = { vm.updateSettings { it.copy(onboarded = true) } })
     }
@@ -339,6 +493,165 @@ private fun ImageProxy.toUprightBitmap(): Bitmap {
     return Bitmap.createBitmap(bm, 0, 0, bm.width, bm.height, m, true).also { if (it !== bm) bm.recycle() }
 }
 
+@SuppressLint("ClickableViewAccessibility")
+@Composable
+private fun CameraPreviewLayer(
+    lightMode: LightMode,
+    torchAllowed: Boolean,
+    exposureIndex: Int,
+    liveScanActive: Boolean,
+    language: OcrLanguage,
+    liveScan: LiveScanResult?,
+    onLiveScan: (LiveScanResult?) -> Unit,
+    onExposureRangeChanged: (Range<Int>?) -> Unit,
+    onControllerChanged: (LifecycleCameraController?) -> Unit,
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val mainExecutor = remember(context) { ContextCompat.getMainExecutor(context) }
+    val analysisExecutor = remember { Dispatchers.Default.asExecutor() }
+    var focusPoint by remember { mutableStateOf<Offset?>(null) }
+    val focusAnim = remember { Animatable(0f) }
+
+    val latestLang by rememberUpdatedState(language)
+    val latestOnLiveScan by rememberUpdatedState(onLiveScan)
+    val latestOnExposureRange by rememberUpdatedState(onExposureRangeChanged)
+    val latestTorchOn by rememberUpdatedState(torchAllowed && lightMode == LightMode.TORCH)
+
+    // LifecycleCameraController gives tap-to-focus and pinch-to-zoom on the PreviewView for free.
+    val controller = remember {
+        LifecycleCameraController(context).apply {
+            setEnabledUseCases(CameraController.IMAGE_CAPTURE or CameraController.IMAGE_ANALYSIS)
+            imageCaptureMode = ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY
+            imageCaptureResolutionSelector = ResolutionSelector.Builder()
+                .setResolutionStrategy(
+                    ResolutionStrategy(Size(2560, 1920), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER),
+                )
+                .build()
+            imageAnalysisBackpressureStrategy = ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST
+            isTapToFocusEnabled = true
+            isPinchToZoomEnabled = true
+        }
+    }
+    val previewView = remember {
+        PreviewView(context).apply {
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+            this.controller = controller
+            // Remember where the user tapped so we can draw a focus ring; return false so
+            // PreviewView still handles the tap (focus) and pinch (zoom) itself.
+            setOnTouchListener { _, e ->
+                if (e.action == MotionEvent.ACTION_UP && e.pointerCount == 1) focusPoint = Offset(e.x, e.y)
+                false
+            }
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, controller) {
+        controller.bindToLifecycle(lifecycleOwner)
+        onControllerChanged(controller)
+        controller.initializationFuture.addListener(
+            {
+                val exp = controller.cameraInfo?.exposureState
+                val range = if (exp != null && exp.isExposureCompensationSupported) {
+                    exp.exposureCompensationRange.takeIf { it.lower < it.upper }
+                } else null
+                latestOnExposureRange(range)
+                runCatching { controller.enableTorch(latestTorchOn) }
+            },
+            mainExecutor,
+        )
+        onDispose {
+            controller.clearImageAnalysisAnalyzer()
+            onControllerChanged(null)
+            controller.unbind()
+        }
+    }
+
+    LaunchedEffect(lightMode, torchAllowed) {
+        controller.imageCaptureFlashMode = if (lightMode == LightMode.FLASH) ImageCapture.FLASH_MODE_ON else ImageCapture.FLASH_MODE_OFF
+        runCatching { controller.enableTorch(torchAllowed && lightMode == LightMode.TORCH) }
+    }
+
+    LaunchedEffect(exposureIndex) {
+        runCatching { controller.cameraControl?.setExposureCompensationIndex(exposureIndex) }
+    }
+
+    DisposableEffect(controller, liveScanActive) {
+        if (!liveScanActive) {
+            controller.clearImageAnalysisAnalyzer()
+            onDispose {}
+        } else {
+            val busy = AtomicBoolean(false)
+            val lastRunMs = AtomicLong(0L)
+            controller.setImageAnalysisAnalyzer(analysisExecutor) { image ->
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastRunMs.get() < LIVE_SCAN_INTERVAL_MS || !busy.compareAndSet(false, true)) {
+                    image.close()
+                    return@setImageAnalysisAnalyzer
+                }
+                lastRunMs.set(now)
+                val rotation = image.imageInfo.rotationDegrees
+                val bm = try {
+                    image.toBitmap()
+                } catch (_: Throwable) {
+                    busy.set(false)
+                    return@setImageAnalysisAnalyzer
+                } finally {
+                    image.close()
+                }
+                MlKitOcr.detectLiveAsync(
+                    bitmap = bm,
+                    rotationDegrees = rotation,
+                    lang = latestLang,
+                    onResult = { scan -> mainExecutor.execute { latestOnLiveScan(scan) } },
+                    onComplete = { busy.set(false) },
+                )
+            }
+            onDispose { controller.clearImageAnalysisAnalyzer() }
+        }
+    }
+
+    LaunchedEffect(focusPoint) {
+        if (focusPoint != null) {
+            focusAnim.snapTo(1f)
+            focusAnim.animateTo(0f, tween(900))
+        }
+    }
+
+    AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
+
+    // Live detected text outlines (mapped to PreviewView FILL_CENTER)
+    if (liveScanActive && liveScan != null && liveScan.boxes.isNotEmpty() && liveScan.imageWidth > 0 && liveScan.imageHeight > 0) {
+        Canvas(Modifier.fillMaxSize()) {
+            val scale = max(size.width / liveScan.imageWidth, size.height / liveScan.imageHeight)
+            val offX = (size.width - liveScan.imageWidth * scale) / 2f
+            val offY = (size.height - liveScan.imageHeight * scale) / 2f
+            liveScan.boxes.forEach { box ->
+                val pts = box.corners
+                val path = Path().apply {
+                    moveTo(offX + pts[0].x * scale, offY + pts[0].y * scale)
+                    pts.drop(1).forEach { lineTo(offX + it.x * scale, offY + it.y * scale) }
+                    close()
+                }
+                drawPath(path, Color(0x284FC3F7))
+                drawPath(path, Color(0x994FC3F7), style = Stroke(1.2.dp.toPx()))
+            }
+        }
+    }
+
+    // Focus ring
+    focusPoint?.let { p ->
+        val alpha = focusAnim.value
+        if (alpha > 0f) {
+            Canvas(Modifier.fillMaxSize()) {
+                drawCircle(Color.White.copy(alpha = alpha), radius = 36.dp.toPx(), center = p, style = Stroke(2.dp.toPx()))
+            }
+        }
+    }
+}
+
+private const val LIVE_SCAN_INTERVAL_MS = 450L
+
 @Composable
 private fun Onboarding(onDone: () -> Unit) {
     Box(Modifier.fillMaxSize().background(Color(0xE6000000)).clickable(onClick = onDone)) {
@@ -348,9 +661,10 @@ private fun Onboarding(onDone: () -> Unit) {
             listOf(
                 "찍으면 바로 글자를 읽어요. 인터넷 없이 폰 안에서만 처리해요.",
                 "화면을 탭하면 초점, 두 손가락으로 확대, 볼륨키로도 찍을 수 있어요.",
-                "왼쪽 아래: 갤러리의 사진·스크린샷 불러오기\n오른쪽 아래: 사진과 글자가 함께 저장된 기록",
-                "오른쪽 위 설정에서 \"바로 복사\"나 \"지정한 앱으로 보내기\"를 고르면 찍자마자 끝나요.",
-                "다른 앱에서 이미지를 공유 → 스냅텍스트로 보내도 읽어줘요.",
+                "왼쪽 위 플래시 버튼은 꺼짐 → 플래시 → 손전등 순으로 바뀌고, 밝기도 조절할 수 있어요.",
+                "\"연속\" 버튼을 켜면 여러 페이지를 찍어 한 번에 합칠 수 있어요.",
+                "왼쪽 아래는 갤러리 불러오기, 오른쪽 아래는 고정·검색·재인식이 되는 최근 기록이에요.",
+                "다른 앱에서 이미지를 공유 → 스냅텍스트로 보내도 바로 읽어줘요.",
             ).forEach {
                 Text("•  $it", color = Color.White, modifier = Modifier.padding(vertical = 6.dp))
             }

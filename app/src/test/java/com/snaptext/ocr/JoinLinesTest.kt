@@ -30,4 +30,27 @@ class JoinLinesTest {
         val items = listOf(box(0f, 0f, 400f) to "문장이 끝났어요.", box(0f, 26f, 150f) to "새 문장")
         assertEquals("문장이 끝났어요.\n새 문장", joinLines(items, mergeParagraphs = true))
     }
+
+    @Test
+    fun joinsHyphenatedEnglishWordsAcrossWrappedLines() {
+        val items = listOf(
+            box(0f, 0f, 400f) to "auto- ",
+            box(0f, 26f, 150f) to "matic",
+        )
+        assertEquals("automatic", joinLines(items, mergeParagraphs = true))
+    }
+
+    @Test
+    fun keepsParagraphBreakOnLargeVerticalGap() {
+        val items = listOf(
+            box(0f, 0f, 400f) to "첫 문단 마지막 줄",
+            box(0f, 50f, 200f) to "둘째 문단 첫 줄",
+        )
+        assertEquals("첫 문단 마지막 줄\n둘째 문단 첫 줄", joinLines(items, mergeParagraphs = true))
+    }
+
+    @Test
+    fun returnsEmptyForEmptyInput() {
+        assertEquals("", joinLines(emptyList(), mergeParagraphs = true))
+    }
 }

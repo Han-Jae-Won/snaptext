@@ -31,6 +31,15 @@ object IncomingImage {
     val uri = MutableStateFlow<Uri?>(null)
 }
 
+/** One-shot launch actions triggered by Quick Settings tile or launcher shortcuts. */
+object LaunchAction {
+    const val ACTION_SCAN = "com.snaptext.action.SCAN"
+    const val ACTION_QUICK_COPY = "com.snaptext.action.QUICK_COPY"
+    const val ACTION_OPEN_GALLERY = "com.snaptext.action.OPEN_GALLERY"
+
+    val pending = MutableStateFlow<String?>(null)
+}
+
 private val Brand = Color(0xFF2F6BFF)
 
 class MainActivity : ComponentActivity() {
@@ -57,13 +66,20 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
-        if (intent?.action != Intent.ACTION_SEND) return
-        val uri = if (Build.VERSION.SDK_INT >= 33) {
-            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-        } else {
-            @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        when (intent?.action) {
+            Intent.ACTION_SEND -> {
+                val uri = if (Build.VERSION.SDK_INT >= 33) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                }
+                if (uri != null) IncomingImage.uri.value = uri
+            }
+            LaunchAction.ACTION_SCAN,
+            LaunchAction.ACTION_QUICK_COPY,
+            LaunchAction.ACTION_OPEN_GALLERY,
+            -> LaunchAction.pending.value = intent.action
         }
-        if (uri != null) IncomingImage.uri.value = uri
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
