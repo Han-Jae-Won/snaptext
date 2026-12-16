@@ -223,7 +223,7 @@ class OcrEngine private constructor(
         private const val CLS_THRESH = 0.9f
         private const val REC_BASE_W = 320
         private const val REC_MAX_W = 1600
-        private const val REC_MIN_CONF = 0.5f
+        private const val REC_MIN_CONF = 0.6f
         private const val BATCH = 6
         private val DET_MEAN = floatArrayOf(0.485f, 0.456f, 0.406f)
         private val DET_STD = floatArrayOf(0.229f, 0.224f, 0.225f)
