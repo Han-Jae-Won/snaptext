@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
+import com.snaptext.OcrEngineType
 import com.snaptext.OutputMode
 import com.snaptext.Settings
 import com.snaptext.ShareHelper
@@ -67,6 +68,11 @@ fun SettingsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> Uni
             Choice(mode.label, sub, settings.output == mode) {
                 if (mode == OutputMode.APP) pickApp = true else onChange { it.copy(output = mode) }
             }
+        }
+
+        Section("인식 엔진")
+        OcrEngineType.entries.forEach { e ->
+            Choice(e.label, e.desc, settings.engine == e) { onChange { it.copy(engine = e) } }
         }
 
         Section("인식 언어")

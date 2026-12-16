@@ -11,7 +11,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.snaptext.HistoryItem
 import com.snaptext.HistoryStore
+import com.snaptext.OcrEngineType
 import com.snaptext.OutputMode
+import com.snaptext.ocr.MlKitOcr
+import com.snaptext.ocr.OcrLanguage
 import com.snaptext.Settings
 import com.snaptext.SettingsRepository
 import com.snaptext.ShareHelper
@@ -127,8 +130,15 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun recognize(bitmap: Bitmap, captureMs: Long): OcrUiState.Done {
-        val lang = settings.value.language
-        val result = withContext(Dispatchers.Default) { engine.await().recognize(bitmap, lang) }
+        val s = settings.value
+        // ML Kit's Korean model also reads Latin text; the "영문+숫자 전용" mode keeps using the
+        // dedicated English RapidOCR model, which is stricter for codes and numbers.
+        val useMlKit = s.engine == OcrEngineType.MLKIT && s.language == OcrLanguage.KOREAN
+        val result = if (useMlKit) {
+            MlKitOcr.recognize(bitmap)
+        } else {
+            withContext(Dispatchers.Default) { engine.await().recognize(bitmap, s.language) }
+        }
         Log.i(TAG, "OCR ${result.timings} boxes=${result.boxCount} size=${result.imageWidth}x${result.imageHeight}\n${result.text}")
         val id = if (result.text.isNotBlank()) {
             withContext(Dispatchers.IO) { runCatching { history.save(bitmap, result.text) }.getOrNull() }

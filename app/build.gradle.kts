@@ -74,6 +74,8 @@ dependencies {
     implementation("androidx.camera:camera-view:$camerax")
 
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
+    // Google ML Kit Korean text recognition, bundled (works offline, no Play Services download).
+    implementation("com.google.mlkit:text-recognition-korean:16.0.1")
 
     testImplementation("junit:junit:4.13.2")
 }
