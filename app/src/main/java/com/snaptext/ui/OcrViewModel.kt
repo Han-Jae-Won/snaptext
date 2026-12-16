@@ -90,12 +90,15 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
             viewModelScope.launch {
                 try {
                     val done = recognize(bitmap, captureMs)
-                    deliverQuick(done)
+                    runCatching { deliverQuick(done) }.onFailure {
+                        Log.e(TAG, "deliver failed", it)
+                        toast("복사/보내기 실패: ${it.javaClass.simpleName} ${it.message.orEmpty()}")
+                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
                     Log.e(TAG, "OCR failed", e)
-                    toast("인식 실패: ${e.message}")
+                    toast("인식 실패: ${e.javaClass.simpleName} ${e.message.orEmpty()}")
                 } finally {
                     _pending.update { it - 1 }
                 }

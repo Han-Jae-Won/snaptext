@@ -234,11 +234,7 @@ class OcrEngine private constructor(
             val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
             val opts = OrtSession.SessionOptions().apply {
                 setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-                // XNNPACK runs the conv-heavy PP-OCR models noticeably faster on ARM phones.
-                // Per ONNX Runtime's guidance, XNNPACK gets the threads and the default CPU pool gets 1.
-                val xnn = runCatching { addXnnpack(mapOf("intra_op_num_threads" to threads.toString())) }.isSuccess
-                setIntraOpNumThreads(if (xnn) 1 else threads)
-                Log.i(TAG, "XNNPACK=${xnn} threads=$threads")
+                setIntraOpNumThreads(threads)
             }
             val det = loadSession(context, env, opts, "det.onnx")
             val cls = loadSession(context, env, opts, "cls.onnx")
