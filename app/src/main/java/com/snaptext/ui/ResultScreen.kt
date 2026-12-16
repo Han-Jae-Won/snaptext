@@ -56,7 +56,6 @@ import kotlin.math.min
 @Composable
 fun ResultScreen(
     s: OcrUiState.Done,
-    modelLoadMs: Long,
     onRetake: () -> Unit,
     onTextUsed: (String) -> Unit,
 ) {

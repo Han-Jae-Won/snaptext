@@ -22,20 +22,6 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Cache OCR models
-        uses: actions/cache@v4
-        with:
-          path: app/src/main/assets/models
-          key: ocr-models-${{ hashFiles('scripts/download_models.sh') }}
-
-      - name: Download OCR models
-        run: ./scripts/download_models.sh
-
-      - name: Inspect models
-        run: |
-          pip install -q onnxruntime
-          python scripts/inspect_models.py app/src/main/assets/models/*.onnx
-
       - name: Unit tests
         run: ./gradlew --no-daemon testDebugUnitTest
 

@@ -7,5 +7,3 @@ local.properties
 captures/
 .externalNativeBuild/
 .cxx/
-# OCR models are downloaded by scripts/download_models.sh (CI does this automatically)
-app/src/main/assets/models/

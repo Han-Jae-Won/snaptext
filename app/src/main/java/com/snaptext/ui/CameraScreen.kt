@@ -306,7 +306,6 @@ private fun CameraContent(vm: OcrViewModel) {
                 BackHandler(onBack = vm::reset)
                 ResultScreen(
                     s,
-                    vm.modelLoadMs,
                     onRetake = vm::reset,
                     onTextUsed = { vm.updateHistoryText(s.historyId, it) },
                 )

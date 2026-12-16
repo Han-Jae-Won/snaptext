@@ -1,6 +1,6 @@
 # 스냅텍스트 (SnapText)
 
-카메라로 문서를 찍으면 기기 안에서 RapidOCR(ONNX)로 글자를 뽑아 바로 공유하거나 클립보드에 복사하는 안드로이드 앱.
+카메라로 문서를 찍으면 기기 안에서 구글 ML Kit(오프라인 내장 모델)으로 글자를 뽑아 바로 공유하거나 클립보드에 복사하는 안드로이드 앱.
 
 ## 테스트 빌드 설치
 
@@ -9,21 +9,14 @@
 
 ## 구조
 
-- `app/src/main/java/com/snaptext/ocr/` — OCR 파이프라인 (검출 → 방향 분류 → 인식), DBNet 후처리는 순수 Kotlin
-- `app/src/main/java/com/snaptext/ui/` — Compose + CameraX 화면
-- `scripts/download_models.sh` — ONNX 모델 내려받기 (모델 파일은 저장소에 넣지 않음)
+- `app/src/main/java/com/snaptext/ocr/` — ML Kit 인식(한글+영문 / 영문 전용)과 줄·문단 정리
+- `app/src/main/java/com/snaptext/ui/` — Compose + CameraX 화면 (카메라, 결과, 기록, 설정)
 
-## 모델
-
-RapidOCR 공식 모델 저장소에서 받습니다 (Apache-2.0):
-- 검출: `ch_PP-OCRv5_det_mobile.onnx`
-- 방향 분류: `ch_ppocr_mobile_v2.0_cls_mobile.onnx`
-- 인식(한글+영문+숫자): `korean_PP-OCRv5_rec_mobile.onnx` (문자표는 모델 메타데이터에 포함)
+처음에는 RapidOCR(ONNX)로 시작했지만, 실기기 비교에서 ML Kit 한글 인식이 더 정확해서 ML Kit 하나로 정리했습니다.
 
 ## 로컬 빌드
 
 ```bash
-./scripts/download_models.sh
 ./gradlew assembleDebug
 ```
 `app/debug.keystore`는 테스트 빌드가 매번 덮어쓰기 설치되도록 넣어 둔 디버그 전용 키입니다. 출시용 서명 키는 따로 만듭니다.

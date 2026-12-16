@@ -17,13 +17,7 @@ enum class ThemeMode(val label: String) {
     DARK("어둡게"),
 }
 
-enum class OcrEngineType(val label: String, val desc: String) {
-    MLKIT("구글 ML Kit", "한글 인식이 더 정확한 편이에요 (기본)"),
-    RAPID("RapidOCR", "기존 엔진"),
-}
-
 data class Settings(
-    val engine: OcrEngineType = OcrEngineType.MLKIT,
     val output: OutputMode = OutputMode.RESULT,
     val targetPackage: String? = null,
     val targetLabel: String? = null,
@@ -45,7 +39,6 @@ class SettingsRepository private constructor(context: Context) {
     val settings: StateFlow<Settings> = _settings
 
     private fun read() = Settings(
-        engine = enumOr(prefs.getString("engine", null), OcrEngineType.MLKIT),
         output = enumOr(prefs.getString("output", null), OutputMode.RESULT),
         targetPackage = prefs.getString("targetPackage", null),
         targetLabel = prefs.getString("targetLabel", null),
@@ -57,7 +50,6 @@ class SettingsRepository private constructor(context: Context) {
     fun update(change: (Settings) -> Settings) {
         val s = change(_settings.value)
         prefs.edit()
-            .putString("engine", s.engine.name)
             .putString("output", s.output.name)
             .putString("targetPackage", s.targetPackage)
             .putString("targetLabel", s.targetLabel)

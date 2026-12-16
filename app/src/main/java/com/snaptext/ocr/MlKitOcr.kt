@@ -5,18 +5,23 @@ import android.os.SystemClock
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-/** Google ML Kit on-device Korean (+ Latin) text recognition, returning the same result shape as [OcrEngine]. */
+/** Google ML Kit on-device text recognition (bundled models, works offline). */
 object MlKitOcr {
-    private val recognizer by lazy { TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build()) }
+    // Korean model also reads Latin letters and digits.
+    private val korean by lazy { TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build()) }
+    // Latin-only model: no Hangul guesses, better for codes, receipts and account numbers.
+    private val latin by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
 
-    suspend fun recognize(src: Bitmap): OcrResult {
+    suspend fun recognize(src: Bitmap, lang: OcrLanguage): OcrResult {
         val t0 = SystemClock.elapsedRealtime()
+        val client = if (lang == OcrLanguage.ENGLISH) latin else korean
         val text = suspendCancellableCoroutine { cont ->
-            recognizer.process(InputImage.fromBitmap(src, 0))
+            client.process(InputImage.fromBitmap(src, 0))
                 .addOnSuccessListener { cont.resume(it) }
                 .addOnFailureListener { cont.resumeWithException(it) }
         }

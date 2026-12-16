@@ -15,7 +15,7 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         ndk {
-            // Real phones are arm64; keeps the APK small (ONNX Runtime ships per-ABI native libs).
+            // Real phones are arm64; keeps the APK small (ML Kit ships per-ABI native libs).
             abiFilters += listOf("arm64-v8a")
         }
     }
@@ -47,9 +47,6 @@ android {
     buildFeatures {
         compose = true
     }
-    androidResources {
-        noCompress += "onnx"
-    }
 }
 
 dependencies {
@@ -73,9 +70,9 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle:$camerax")
     implementation("androidx.camera:camera-view:$camerax")
 
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
-    // Google ML Kit Korean text recognition, bundled (works offline, no Play Services download).
+    // Google ML Kit text recognition, bundled models (works offline, no Play Services download).
     implementation("com.google.mlkit:text-recognition-korean:16.0.1")
+    implementation("com.google.mlkit:text-recognition:16.0.1")
 
     testImplementation("junit:junit:4.13.2")
 }

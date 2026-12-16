@@ -11,21 +11,16 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.snaptext.HistoryItem
 import com.snaptext.HistoryStore
-import com.snaptext.OcrEngineType
 import com.snaptext.OutputMode
 import com.snaptext.ocr.MlKitOcr
-import com.snaptext.ocr.OcrLanguage
 import com.snaptext.Settings
 import com.snaptext.SettingsRepository
 import com.snaptext.ShareHelper
-import com.snaptext.ocr.OcrEngine
 import com.snaptext.ocr.OcrResult
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -41,24 +36,10 @@ sealed interface OcrUiState {
 
 class OcrViewModel(app: Application) : AndroidViewModel(app) {
 
-    // Load the models right away so the first shot doesn't pay for it.
-    private val engine: Deferred<OcrEngine> = viewModelScope.async(Dispatchers.Default) {
-        val t = System.currentTimeMillis()
-        OcrEngine.create(app).also {
-            modelLoadMs = System.currentTimeMillis() - t
-            Log.i(TAG, "OCR engine ready in ${modelLoadMs}ms")
-        }
-    }
-    var modelLoadMs: Long = -1
-        private set
-
     private val settingsRepo = SettingsRepository.get(app)
     val settings: StateFlow<Settings> = settingsRepo.settings
     fun updateSettings(change: (Settings) -> Settings) {
-        val before = settings.value.language
         settingsRepo.update(change)
-        val lang = settings.value.language
-        if (lang != before) viewModelScope.launch(Dispatchers.Default) { runCatching { engine.await().preload(lang) } }
     }
 
     private val history = HistoryStore(app)
@@ -70,8 +51,6 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         refreshHistory()
-        val lang = settings.value.language
-        viewModelScope.launch(Dispatchers.Default) { runCatching { engine.await().preload(lang) } }
     }
 
     /** Shots still being read in the background ("바로 복사" / "앱으로 보내기" modes). */
@@ -130,15 +109,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun recognize(bitmap: Bitmap, captureMs: Long): OcrUiState.Done {
-        val s = settings.value
-        // ML Kit's Korean model also reads Latin text; the "영문+숫자 전용" mode keeps using the
-        // dedicated English RapidOCR model, which is stricter for codes and numbers.
-        val useMlKit = s.engine == OcrEngineType.MLKIT && s.language == OcrLanguage.KOREAN
-        val result = if (useMlKit) {
-            MlKitOcr.recognize(bitmap)
-        } else {
-            withContext(Dispatchers.Default) { engine.await().recognize(bitmap, s.language) }
-        }
+        val result = MlKitOcr.recognize(bitmap, settings.value.language)
         Log.i(TAG, "OCR ${result.timings} boxes=${result.boxCount} size=${result.imageWidth}x${result.imageHeight}\n${result.text}")
         val id = if (result.text.isNotBlank()) {
             withContext(Dispatchers.IO) { runCatching { history.save(bitmap, result.text) }.getOrNull() }
@@ -208,11 +179,6 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
 
     fun reset() {
         _state.value = OcrUiState.Idle
-    }
-
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    override fun onCleared() {
-        if (engine.isCompleted && !engine.isCancelled) runCatching { engine.getCompleted().close() }
     }
 
     private companion object {

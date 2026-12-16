@@ -40,7 +40,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
-import com.snaptext.OcrEngineType
 import com.snaptext.OutputMode
 import com.snaptext.Settings
 import com.snaptext.ShareHelper
@@ -70,14 +69,9 @@ fun SettingsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> Uni
             }
         }
 
-        Section("인식 엔진")
-        OcrEngineType.entries.forEach { e ->
-            Choice(e.label, e.desc, settings.engine == e) { onChange { it.copy(engine = e) } }
-        }
-
         Section("인식 언어")
         OcrLanguage.entries.forEach { lang ->
-            val sub = if (lang == OcrLanguage.ENGLISH) "영수증, 코드, 계좌번호처럼 영어·숫자만 있을 때 더 정확해요" else null
+            val sub = if (lang == OcrLanguage.ENGLISH) "영수증, 코드, 계좌번호처럼 영어·숫자만 있을 때 쓰세요" else null
             Choice(lang.label, sub, settings.language == lang) { onChange { it.copy(language = lang) } }
         }
 
