@@ -17,7 +17,10 @@ import com.snaptext.SettingsRepository
 import com.snaptext.ShareHelper
 import com.snaptext.ocr.OcrEngine
 import com.snaptext.ocr.OcrResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -68,22 +71,44 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(Dispatchers.Default) { runCatching { engine.await().preload(lang) } }
     }
 
+    /** Shots still being read in the background ("바로 복사" / "앱으로 보내기" modes). */
+    private val _pending = MutableStateFlow(0)
+    val pending: StateFlow<Int> = _pending
+
+    private var foreground: Job? = null
+
+    /** In the quick modes OCR runs in the background, so the camera stays free for the next shot. */
+    private val runsInBackground get() = settings.value.output != OutputMode.RESULT
+
     fun onCaptureStarted() {
-        _state.value = OcrUiState.Processing
+        if (!runsInBackground) _state.value = OcrUiState.Processing
     }
 
     fun process(bitmap: Bitmap, captureMs: Long) {
+        if (runsInBackground) {
+            _pending.update { it + 1 }
+            viewModelScope.launch {
+                try {
+                    val done = recognize(bitmap, captureMs)
+                    deliverQuick(done)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    Log.e(TAG, "OCR failed", e)
+                    toast("인식 실패: ${e.message}")
+                } finally {
+                    _pending.update { it - 1 }
+                }
+            }
+            return
+        }
         _state.value = OcrUiState.Processing
-        viewModelScope.launch {
+        foreground?.cancel()
+        foreground = viewModelScope.launch {
             _state.value = try {
-                val lang = settings.value.language
-                val result = withContext(Dispatchers.Default) { engine.await().recognize(bitmap, lang) }
-                Log.i(TAG, "OCR ${result.timings} boxes=${result.boxCount} size=${result.imageWidth}x${result.imageHeight}\n${result.text}")
-                val id = if (result.text.isNotBlank()) {
-                    withContext(Dispatchers.IO) { runCatching { history.save(bitmap, result.text) }.getOrNull() }
-                } else null
-                refreshHistory()
-                deliver(OcrUiState.Done(result, bitmap, captureMs, id))
+                recognize(bitmap, captureMs)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
                 Log.e(TAG, "OCR failed", e)
                 OcrUiState.Error(e.message ?: e.toString())
@@ -91,27 +116,44 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Applies the chosen output mode. Returns the state to show next. */
-    private fun deliver(done: OcrUiState.Done): OcrUiState {
+    /** Stops waiting for the current result and goes back to the camera. */
+    fun cancel() {
+        foreground?.cancel()
+        foreground = null
+        _state.value = OcrUiState.Idle
+    }
+
+    private suspend fun recognize(bitmap: Bitmap, captureMs: Long): OcrUiState.Done {
+        val lang = settings.value.language
+        val result = withContext(Dispatchers.Default) { engine.await().recognize(bitmap, lang) }
+        Log.i(TAG, "OCR ${result.timings} boxes=${result.boxCount} size=${result.imageWidth}x${result.imageHeight}\n${result.text}")
+        val id = if (result.text.isNotBlank()) {
+            withContext(Dispatchers.IO) { runCatching { history.save(bitmap, result.text) }.getOrNull() }
+        } else null
+        refreshHistory()
+        return OcrUiState.Done(result, bitmap, captureMs, id)
+    }
+
+    private fun deliverQuick(done: OcrUiState.Done) {
         val s = settings.value
-        if (s.output == OutputMode.RESULT) return done
         val app = getApplication<Application>()
         val text = done.result.text
         if (text.isBlank()) {
-            android.widget.Toast.makeText(app, "인식된 텍스트가 없습니다.", android.widget.Toast.LENGTH_SHORT).show()
-            return OcrUiState.Idle
+            toast("인식된 텍스트가 없습니다.")
+            return
         }
         when (s.output) {
-            OutputMode.AUTO_COPY -> ShareHelper.copyToClipboard(app, text, "복사됨 · ${text.length}자")
             OutputMode.APP -> ShareHelper.shareOrCopy(app, text, s.targetPackage)
-            OutputMode.RESULT -> Unit
+            else -> ShareHelper.copyToClipboard(app, text, "복사됨 · ${text.length}자")
         }
-        return OcrUiState.Idle
     }
+
+    private fun toast(msg: String) =
+        android.widget.Toast.makeText(getApplication(), msg, android.widget.Toast.LENGTH_SHORT).show()
 
     /** Runs OCR on an image picked from the gallery (e.g. a screenshot). */
     fun processUri(uri: Uri) {
-        _state.value = OcrUiState.Processing
+        onCaptureStarted()
         viewModelScope.launch {
             val bitmap = withContext(Dispatchers.IO) { runCatching { decode(uri) }.getOrNull() }
             if (bitmap == null) _state.value = OcrUiState.Error("이미지를 열 수 없어요.") else process(bitmap, 0)

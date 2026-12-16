@@ -251,6 +251,21 @@ private fun CameraContent(vm: OcrViewModel) {
             }
         }
 
+        // Background reads in progress (quick modes): the camera stays usable meanwhile.
+        val pending by vm.pending.collectAsStateWithLifecycle()
+        if (pending > 0) {
+            Row(
+                Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 60.dp)
+                    .background(Color(0x99000000), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CircularProgressIndicator(Modifier.size(14.dp), color = Color.White, strokeWidth = 2.dp)
+                Spacer(Modifier.size(8.dp))
+                Text(if (pending == 1) "읽는 중…" else "읽는 중… ${pending}장", color = Color.White, fontSize = 12.sp)
+            }
+        }
+
         // Shutter
         Box(
             Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 32.dp)
@@ -278,10 +293,13 @@ private fun CameraContent(vm: OcrViewModel) {
 
         when (val s = state) {
             OcrUiState.Processing -> Box(Modifier.fillMaxSize().background(Color(0x66000000))) {
+                BackHandler(onBack = vm::cancel)
                 Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                     CircularProgressIndicator()
                     Spacer(Modifier.height(12.dp))
                     Text("글자 읽는 중…", color = Color.White)
+                    Spacer(Modifier.height(16.dp))
+                    OutlinedButton(onClick = vm::cancel) { Text("취소", color = Color.White) }
                 }
             }
             is OcrUiState.Done -> {
