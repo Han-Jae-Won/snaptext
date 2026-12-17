@@ -128,6 +128,24 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
             }
             return
         }
+        if (settings.value.output == OutputMode.PHOTO_SHARE) {
+            _pending.update { it + 1 }
+            viewModelScope.launch {
+                try {
+                    val app = getApplication<Application>()
+                    val file = withContext(Dispatchers.IO) { ShareHelper.writeShareableImage(app, bitmap) }
+                    ShareHelper.openImageShareSheet(app, file)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    Log.e(TAG, "Photo share failed", e)
+                    toast("사진 공유 실패: ${e.message ?: e.javaClass.simpleName}")
+                } finally {
+                    _pending.update { it - 1 }
+                }
+            }
+            return
+        }
         if (runsInBackground) {
             _pending.update { it + 1 }
             viewModelScope.launch {

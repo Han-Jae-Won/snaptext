@@ -138,7 +138,7 @@ object GeminiSummarizer {
     /** Fallback when no API key is configured: sends the formatted summary prompt to the Gemini app or share sheet. */
     fun shareToGeminiApp(context: Context, text: String, style: SummaryStyle = SummaryStyle.BULLET) {
         if (text.isBlank()) return
-        val prompt = buildPrompt(text, style)
+        val prompt = buildPrompt(text, style) + "\n\n분석/요약 해줘"
         val baseIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, prompt)

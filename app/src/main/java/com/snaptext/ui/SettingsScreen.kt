@@ -84,7 +84,11 @@ fun SettingsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> Uni
 
         Section("찍은 뒤에")
         OutputMode.entries.forEach { mode ->
-            val sub = if (mode == OutputMode.APP) settings.targetLabel ?: "앱을 골라주세요" else null
+            val sub = when (mode) {
+                OutputMode.APP -> settings.targetLabel ?: "앱을 골라주세요"
+                OutputMode.PHOTO_SHARE -> "글자 인식 없이 찍은 사진을 바로 공유해요"
+                else -> null
+            }
             Choice(mode.label, sub, settings.output == mode) {
                 if (mode == OutputMode.APP) pickApp = true else onChange { it.copy(output = mode) }
             }

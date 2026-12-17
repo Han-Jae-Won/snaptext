@@ -5,8 +5,11 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.drawable.Drawable
 import android.widget.Toast
+import androidx.core.content.FileProvider
+import java.io.File
 
 data class ShareTarget(val packageName: String, val label: String, val icon: Drawable?)
 
@@ -19,6 +22,37 @@ object ShareHelper {
 
     fun openShareSheet(context: Context, text: String) {
         context.startActivity(Intent.createChooser(sendIntent(text), null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+
+    /** Saves a captured photo into cacheDir/share so it can be shared directly via FileProvider. */
+    fun writeShareableImage(context: Context, bitmap: Bitmap): File {
+        val dir = File(context.cacheDir, "share").apply { mkdirs() }
+        // Keep only the latest few cached images so active shares stay valid without growing cache.
+        dir.listFiles()
+            ?.sortedByDescending { it.lastModified() }
+            ?.drop(4)
+            ?.forEach { it.delete() }
+        val file = File(dir, "SnapText_${System.currentTimeMillis()}.jpg")
+        file.outputStream().use { out ->
+            if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)) {
+                error("JPEG 압축에 실패했어요.")
+            }
+        }
+        return file
+    }
+
+    fun openImageShareSheet(context: Context, file: File) {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "image/jpeg"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = ClipData.newRawUri("SnapText Photo", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(intent, null).addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION,
+        )
+        context.startActivity(chooser)
     }
 
     /** Sends to [targetPackage]; if that app is missing or can't take text, copies instead. */

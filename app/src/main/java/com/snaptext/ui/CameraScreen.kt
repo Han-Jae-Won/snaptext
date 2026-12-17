@@ -190,7 +190,7 @@ private fun CameraContent(
     val captureExecutor = remember { Dispatchers.Default.asExecutor() }
     val busy = state is OcrUiState.Processing
     val cameraVisible = hasPermission && state is OcrUiState.Idle && !showHistory && !showSettings && settings.onboarded
-    val liveScanActive = cameraVisible && settings.livePreview
+    val liveScanActive = cameraVisible && settings.livePreview && (batchMode || settings.output != OutputMode.PHOTO_SHARE)
 
     LaunchedEffect(liveScanActive) {
         if (!liveScanActive) liveScan = null
@@ -323,7 +323,8 @@ private fun CameraContent(
                             OutputMode.RESULT -> "결과 보기"
                             OutputMode.AUTO_COPY -> "바로 복사"
                             OutputMode.APP -> "${settings.targetLabel ?: "앱"}(으)로 보내기"
-                        } + if (settings.language == OcrLanguage.ENGLISH) " · 영문" else "",
+                            OutputMode.PHOTO_SHARE -> "사진 바로 공유"
+                        } + if (settings.output != OutputMode.PHOTO_SHARE && settings.language == OcrLanguage.ENGLISH) " · 영문" else "",
                         color = Color.White,
                         fontSize = 12.sp,
                         modifier = Modifier.background(Color(0x88000000), RoundedCornerShape(12.dp))
@@ -372,7 +373,14 @@ private fun CameraContent(
             ) {
                 CircularProgressIndicator(Modifier.size(14.dp), color = Color.White, strokeWidth = 2.dp)
                 Spacer(Modifier.size(8.dp))
-                Text(if (pending == 1) "읽는 중…" else "읽는 중… ${pending}장", color = Color.White, fontSize = 12.sp)
+                val pendingText = if (!batchMode && settings.output == OutputMode.PHOTO_SHARE) {
+                    "사진 준비 중…"
+                } else if (pending == 1) {
+                    "읽는 중…"
+                } else {
+                    "읽는 중… ${pending}장"
+                }
+                Text(pendingText, color = Color.White, fontSize = 12.sp)
             }
         } else if (liveScanActive && liveCount > 0 && !showExposure) {
             Text(

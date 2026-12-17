@@ -9,6 +9,7 @@ enum class OutputMode(val label: String) {
     RESULT("결과 보고 고르기"),
     AUTO_COPY("바로 복사"),
     APP("지정한 앱으로 바로 보내기"),
+    PHOTO_SHARE("사진 바로 공유"),
 }
 
 enum class ThemeMode(val label: String) {
