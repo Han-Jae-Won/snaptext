@@ -130,7 +130,7 @@ fun SettingsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> Uni
                 Text("Gemini API 키")
                 Text(
                     if (settings.geminiApiKey.isNotBlank()) {
-                        "설정됨 · 앱 안에서 바로 AI 요약 (${GeminiSummarizer.DEFAULT_MODEL})"
+                        "설정됨 · 앱 안에서 AI 요약·다듬기"
                     } else {
                         "미설정 · 요약 버튼 누르면 Gemini 앱으로 보내기"
                     },
@@ -181,7 +181,7 @@ private fun GeminiApiKeyDialog(
         text = {
             Column {
                 Text(
-                    "Google AI Studio에서 무료 API 키를 발급받아 입력하면 결과 화면과 연속 촬영 화면에서 바로 요약할 수 있어요.",
+                    "Google AI Studio에서 무료 API 키를 발급받아 입력하면 결과 화면에서 바로 요약하거나 오타를 다듬을 수 있어요.",
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
