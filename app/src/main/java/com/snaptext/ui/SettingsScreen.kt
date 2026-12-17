@@ -65,6 +65,7 @@ import com.snaptext.ThemeMode
 import com.snaptext.label
 import com.snaptext.ocr.OcrLanguage
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -140,6 +141,51 @@ fun SettingsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> Uni
             }
         }
 
+        Section("다듬기 (오타 교정)")
+        val context = LocalContext.current
+        val scope = androidx.compose.runtime.rememberCoroutineScope()
+        var modelTick by remember { mutableStateOf(0) }
+        val hasModel = remember(modelTick) { com.snaptext.LocalLlmProofreader.isDownloaded(context) }
+        var confirmDelete by remember { mutableStateOf(false) }
+        Row(
+            Modifier.fillMaxWidth()
+                .clickable(enabled = hasModel) { confirmDelete = true }
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("폰 안의 다듬기 AI 모델")
+                Text(
+                    if (hasModel) {
+                        "받음 · ${com.snaptext.LocalLlmProofreader.downloadedSizeLabel(context)} · 눌러서 삭제"
+                    } else {
+                        "없음 · 최신 폰은 내장 AI를 쓰고, 그 외 폰은 다듬기를 처음 누를 때 받아요"
+                    },
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (confirmDelete) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { confirmDelete = false },
+                title = { Text("다듬기 AI 모델 삭제") },
+                text = { Text("저장 공간을 비워요. 다듬기를 다시 쓰려면 모델을 다시 받아야 해요.") },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = {
+                        confirmDelete = false
+                        scope.launch {
+                            com.snaptext.LocalLlmProofreader.delete(context)
+                            modelTick++
+                        }
+                    }) { Text("삭제") }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = { confirmDelete = false }) { Text("취소") }
+                },
+            )
+        }
+
         Section("화면 테마")
         ThemeMode.entries.forEach { t ->
             Choice(t.label, null, settings.theme == t) { onChange { it.copy(theme = t) } }
@@ -181,7 +227,7 @@ private fun GeminiApiKeyDialog(
         text = {
             Column {
                 Text(
-                    "Google AI Studio에서 무료 API 키를 발급받아 입력하면 결과 화면에서 바로 요약할 수 있어요. (다듬기는 키 없이 기기 안의 AI로 먼저 시도하고, 지원하지 않는 기기에서만 이 키를 써요.)",
+                    "Google AI Studio에서 무료 API 키를 발급받아 입력하면 결과 화면에서 바로 요약할 수 있어요. (다듬기는 키 없이 폰 안의 AI로 동작해요.)",
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
