@@ -74,9 +74,6 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.snaptext.GeminiSummarizer
 import com.snaptext.HistoryStore
-import com.snaptext.LocalLlmProofreader
-import com.snaptext.OnDeviceProofreader
-import com.snaptext.OnDeviceUnavailableException
 import com.snaptext.PdfContentMode
 import com.snaptext.PdfExporter
 import com.snaptext.PdfSourcePage
@@ -115,75 +112,30 @@ fun ResultScreen(
     var showPdfDialog by remember { mutableStateOf(false) }
     var showSummaryDialog by remember { mutableStateOf(false) }
     var polishing by remember(r) { mutableStateOf(false) }
-    var polishLabel by remember { mutableStateOf("다듬는 중…") }
-    var askModelDownload by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val image = remember(s.photo) { s.photo.asImageBitmap() }
 
-    // Optional LLM typo fix: runs only when the user taps "다듬기". No API key needed:
-    // 1) Gemini Nano built into newer phones, 2) a small model downloaded once (asks first),
-    // 3) Gemini API only if the user set a key and chose it instead of downloading.
-    fun finishPolish(source: String, result: Result<String>) {
-        result
-            .onSuccess { fixed ->
-                if (text == source) {
-                    text = fixed
-                    onTextUsed(fixed)
-                }
-                val msg = if (fixed == source.trim()) "고칠 오타가 없어요." else "오타를 다듬었어요. 되돌리기로 원문 복원"
-                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-            }
-            .onFailure { Toast.makeText(context, it.message ?: "다듬기에 실패했어요.", Toast.LENGTH_LONG).show() }
-        polishing = false
-    }
-
-    suspend fun downloadThenPolish(source: String): Result<String> {
-        val downloaded = LocalLlmProofreader.download(context) { p ->
-            polishLabel = if (p != null) "모델 받는 중 $p%" else "모델 받는 중…"
-        }
-        downloaded.exceptionOrNull()?.let { return Result.failure(it) }
-        polishLabel = "다듬는 중…"
-        return LocalLlmProofreader.proofread(context, source)
-    }
-
+    // Optional LLM typo fix: runs only when the user taps "다듬기".
     fun polish() {
-        val source = text
-        polishing = true
-        polishLabel = "다듬는 중…"
-        scope.launch {
-            var result = OnDeviceProofreader.proofread(
-                context,
-                source,
-                english = s.language == OcrLanguage.ENGLISH,
-                onDownloading = { polishLabel = "AI 모델 받는 중…" },
-            )
-            if (result.exceptionOrNull() is OnDeviceUnavailableException) {
-                result = when {
-                    LocalLlmProofreader.isDownloaded(context) -> LocalLlmProofreader.proofread(context, source)
-                    LocalLlmProofreader.isDownloading(context) -> downloadThenPolish(source)
-                    else -> {
-                        polishing = false
-                        askModelDownload = true
-                        return@launch
-                    }
-                }
-            }
-            finishPolish(source, result)
+        if (geminiApiKey.isBlank()) {
+            Toast.makeText(context, "설정에서 Gemini API 키를 넣으면 다듬기를 쓸 수 있어요.", Toast.LENGTH_LONG).show()
+            return
         }
-    }
-
-    fun startModelDownload() {
         val source = text
         polishing = true
-        polishLabel = "모델 받는 중…"
-        scope.launch { finishPolish(source, downloadThenPolish(source)) }
-    }
-
-    fun polishWithCloud() {
-        val source = text
-        polishing = true
-        polishLabel = "다듬는 중…"
-        scope.launch { finishPolish(source, GeminiSummarizer.proofread(geminiApiKey, source)) }
+        scope.launch {
+            GeminiSummarizer.proofread(geminiApiKey, source)
+                .onSuccess { fixed ->
+                    if (text == source) {
+                        text = fixed
+                        onTextUsed(fixed)
+                    }
+                    val msg = if (fixed == source.trim()) "고칠 오타가 없어요." else "오타를 다듬었어요. 되돌리기로 원문 복원"
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+                .onFailure { Toast.makeText(context, it.message ?: "다듬기에 실패했어요.", Toast.LENGTH_LONG).show() }
+            polishing = false
+        }
     }
 
     fun recompute(nextSelected: Set<Int>, nextMerge: Boolean) {
@@ -323,7 +275,7 @@ fun ResultScreen(
                     AssistChip(
                         onClick = { polish() },
                         enabled = !polishing && !s.reRecognizing,
-                        label = { Text(if (polishing) polishLabel else "다듬기") },
+                        label = { Text(if (polishing) "다듬는 중…" else "다듬기") },
                         leadingIcon = {
                             if (polishing) {
                                 CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
@@ -380,37 +332,6 @@ fun ResultScreen(
             editedText = text,
             textEdited = text != r.text,
             onDismiss = { showPdfDialog = false },
-        )
-    }
-
-    if (askModelDownload) {
-        AlertDialog(
-            onDismissRequest = { askModelDownload = false },
-            title = { Text("다듬기 AI 모델 받기") },
-            text = {
-                Text(
-                    "이 폰에는 기기 내장 AI가 없어서, 오타 교정용 작은 AI 모델(${LocalLlmProofreader.APPROX_SIZE_LABEL})을 " +
-                        "한 번 받아야 해요. 받은 뒤에는 인터넷 없이 폰 안에서만 동작해요.\n\n" +
-                        "와이파이에서 받는 걸 권장해요. 설정에서 언제든 삭제할 수 있어요.",
-                )
-            },
-            confirmButton = {
-                Button(onClick = {
-                    askModelDownload = false
-                    startModelDownload()
-                }) { Text("받기") }
-            },
-            dismissButton = {
-                Row {
-                    if (geminiApiKey.isNotBlank()) {
-                        TextButton(onClick = {
-                            askModelDownload = false
-                            polishWithCloud()
-                        }) { Text("Gemini 키로") }
-                    }
-                    TextButton(onClick = { askModelDownload = false }) { Text("취소") }
-                }
-            },
         )
     }
 
