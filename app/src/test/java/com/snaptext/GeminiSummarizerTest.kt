@@ -1,5 +1,6 @@
 package com.snaptext
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -25,5 +26,20 @@ class GeminiSummarizerTest {
         assertTrue(GeminiSummarizer.friendlyHttpError(400, "API key not valid").contains("API 키"))
         assertTrue(GeminiSummarizer.friendlyHttpError(429, null).contains("한도"))
         assertTrue(GeminiSummarizer.friendlyHttpError(503, null).contains("503"))
+    }
+
+    @Test
+    fun proofreadPromptOnlyAsksForTypoFixes() {
+        val prompt = GeminiSummarizer.buildProofreadPrompt("  안녕하세 요\n두번째 줄  ")
+        assertTrue(prompt.contains("오타"))
+        assertTrue(prompt.contains("요약하거나"))
+        assertTrue(prompt.endsWith("안녕하세 요\n두번째 줄"))
+        assertTrue(GeminiSummarizer.PROOFREAD_MODELS.first().contains("lite"))
+    }
+
+    @Test
+    fun stripsCodeFencesFromProofreadOutput() {
+        assertEquals("고친 문장", GeminiSummarizer.cleanProofreadOutput("```text\n고친 문장\n```"))
+        assertEquals("그대로", GeminiSummarizer.cleanProofreadOutput("  그대로 \n"))
     }
 }

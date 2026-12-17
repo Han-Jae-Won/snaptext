@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SelectAll
+import androidx.compose.material.icons.filled.Spellcheck
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.WrapText
 import androidx.compose.material3.AlertDialog
@@ -71,6 +72,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.snaptext.GeminiSummarizer
 import com.snaptext.HistoryStore
 import com.snaptext.PdfContentMode
 import com.snaptext.PdfExporter
@@ -109,7 +111,32 @@ fun ResultScreen(
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
     var showPdfDialog by remember { mutableStateOf(false) }
     var showSummaryDialog by remember { mutableStateOf(false) }
+    var polishing by remember(r) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val image = remember(s.photo) { s.photo.asImageBitmap() }
+
+    // Optional LLM typo fix: runs only when the user taps "다듬기".
+    fun polish() {
+        if (geminiApiKey.isBlank()) {
+            Toast.makeText(context, "설정에서 Gemini API 키를 넣으면 다듬기를 쓸 수 있어요.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val source = text
+        polishing = true
+        scope.launch {
+            GeminiSummarizer.proofread(geminiApiKey, source)
+                .onSuccess { fixed ->
+                    if (text == source) {
+                        text = fixed
+                        onTextUsed(fixed)
+                    }
+                    val msg = if (fixed == source.trim()) "고칠 오타가 없어요." else "오타를 다듬었어요. 되돌리기로 원문 복원"
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+                .onFailure { Toast.makeText(context, it.message ?: "다듬기에 실패했어요.", Toast.LENGTH_LONG).show() }
+            polishing = false
+        }
+    }
 
     fun recompute(nextSelected: Set<Int>, nextMerge: Boolean) {
         selected = nextSelected
@@ -245,6 +272,18 @@ fun ResultScreen(
                     )
                 }
                 if (text.isNotBlank()) {
+                    AssistChip(
+                        onClick = { polish() },
+                        enabled = !polishing && !s.reRecognizing,
+                        label = { Text(if (polishing) "다듬는 중…" else "다듬기") },
+                        leadingIcon = {
+                            if (polishing) {
+                                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Filled.Spellcheck, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                        },
+                    )
                     AssistChip(
                         onClick = { onTextUsed(text); showSummaryDialog = true },
                         label = { Text("AI 요약") },
