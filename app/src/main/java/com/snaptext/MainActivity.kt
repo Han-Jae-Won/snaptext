@@ -46,6 +46,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) handleIntent(intent)
+        removeOldTypoFixModel()
         val repo = SettingsRepository.get(this)
         setContent {
             val settings by repo.settings.collectAsStateWithLifecycle()
@@ -88,5 +89,15 @@ class MainActivity : ComponentActivity() {
             return true
         }
         return super.onKeyDown(keyCode, event)
+    }
+
+    /** The removed "다듬기" feature could download a ~1.6GB model; free that space if it is still there. */
+    private fun removeOldTypoFixModel() {
+        Thread {
+            runCatching {
+                getExternalFilesDir(null)?.resolve("models")?.takeIf { it.exists() }?.deleteRecursively()
+                getSharedPreferences("local_llm", MODE_PRIVATE).edit().clear().apply()
+            }
+        }.start()
     }
 }
