@@ -181,7 +181,7 @@ private fun GeminiApiKeyDialog(
         text = {
             Column {
                 Text(
-                    "Google AI Studio에서 무료 API 키를 발급받아 입력하면 결과 화면에서 바로 요약하거나 오타를 다듬을 수 있어요.",
+                    "Google AI Studio에서 무료 API 키를 발급받아 입력하면 결과 화면에서 바로 요약할 수 있어요. (다듬기는 키 없이 기기 안의 AI로 먼저 시도하고, 지원하지 않는 기기에서만 이 키를 써요.)",
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

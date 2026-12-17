@@ -74,6 +74,8 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.snaptext.GeminiSummarizer
 import com.snaptext.HistoryStore
+import com.snaptext.OnDeviceProofreader
+import com.snaptext.OnDeviceUnavailableException
 import com.snaptext.PdfContentMode
 import com.snaptext.PdfExporter
 import com.snaptext.PdfSourcePage
@@ -112,19 +114,33 @@ fun ResultScreen(
     var showPdfDialog by remember { mutableStateOf(false) }
     var showSummaryDialog by remember { mutableStateOf(false) }
     var polishing by remember(r) { mutableStateOf(false) }
+    var polishLabel by remember { mutableStateOf("다듬는 중…") }
     val scope = rememberCoroutineScope()
     val image = remember(s.photo) { s.photo.asImageBitmap() }
 
     // Optional LLM typo fix: runs only when the user taps "다듬기".
+    // On-device Gemini Nano first (no key); Gemini API with the user's key only if this phone can't.
     fun polish() {
-        if (geminiApiKey.isBlank()) {
-            Toast.makeText(context, "설정에서 Gemini API 키를 넣으면 다듬기를 쓸 수 있어요.", Toast.LENGTH_LONG).show()
-            return
-        }
         val source = text
         polishing = true
+        polishLabel = "다듬는 중…"
         scope.launch {
-            GeminiSummarizer.proofread(geminiApiKey, source)
+            var result = OnDeviceProofreader.proofread(
+                context,
+                source,
+                english = s.language == OcrLanguage.ENGLISH,
+                onDownloading = { polishLabel = "AI 모델 받는 중…" },
+            )
+            if (result.exceptionOrNull() is OnDeviceUnavailableException) {
+                result = if (geminiApiKey.isNotBlank()) {
+                    GeminiSummarizer.proofread(geminiApiKey, source)
+                } else {
+                    Result.failure(
+                        IllegalStateException("이 기기는 온디바이스 AI를 지원하지 않아요. 설정에 Gemini API 키를 넣으면 쓸 수 있어요."),
+                    )
+                }
+            }
+            result
                 .onSuccess { fixed ->
                     if (text == source) {
                         text = fixed
@@ -275,7 +291,7 @@ fun ResultScreen(
                     AssistChip(
                         onClick = { polish() },
                         enabled = !polishing && !s.reRecognizing,
-                        label = { Text(if (polishing) "다듬는 중…" else "다듬기") },
+                        label = { Text(if (polishing) polishLabel else "다듬기") },
                         leadingIcon = {
                             if (polishing) {
                                 CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
