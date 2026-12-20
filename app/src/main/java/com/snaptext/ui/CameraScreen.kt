@@ -61,6 +61,7 @@ import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -108,7 +109,13 @@ import com.snaptext.IncomingImage
 import com.snaptext.LaunchAction
 import com.snaptext.OutputMode
 import com.snaptext.ShutterKey
+import com.snaptext.ocr.LiveCode
 import com.snaptext.ocr.LiveScanResult
+import com.snaptext.ShareHelper
+import com.snaptext.SmartActions
+import com.snaptext.connectWifi
+import android.content.Intent
+import android.net.Uri
 import com.snaptext.ocr.MlKitOcr
 import com.snaptext.ocr.OcrLanguage
 import kotlinx.coroutines.Dispatchers
@@ -283,6 +290,29 @@ private fun CameraContent(
         }
     }
 
+    // The last QR code seen stays tappable for a few seconds, so the pill does not flicker.
+    var shownCode by remember { mutableStateOf<LiveCode?>(null) }
+    LaunchedEffect(liveScan?.codes?.firstOrNull()?.value, liveScanActive) {
+        val code = liveScan?.codes?.firstOrNull()
+        if (!liveScanActive) {
+            shownCode = null
+        } else if (code != null) {
+            shownCode = code
+        } else if (shownCode != null) {
+            kotlinx.coroutines.delay(3000)
+            shownCode = null
+        }
+    }
+    fun openLiveCode(code: LiveCode) {
+        when (code.kind) {
+            LiveCode.Kind.URL -> runCatching {
+                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(code.value)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }.onFailure { ShareHelper.copyToClipboard(context, code.value, "링크를 복사했어요.") }
+            LiveCode.Kind.WIFI -> SmartActions.connectWifi(context, code.ssid, code.password.orEmpty())
+            LiveCode.Kind.TEXT -> ShareHelper.copyToClipboard(context, code.value, "복사했어요 · ${code.value.take(30)}")
+        }
+    }
+
     // Auto capture: once text is found and the frame holds still for about a second, take the shot.
     // After an auto shot, wait until the scene changes (or text leaves the frame) before the next one.
     val autoActive = settings.autoCapture && liveScanActive
@@ -441,8 +471,9 @@ private fun CameraContent(
             }
         }
 
-        // Status pill: background OCR progress or live preview line count
+        // Status pill: background OCR progress, a QR code to open, or live preview line count
         val liveCount = liveScan?.boxes?.size ?: 0
+        val liveCode = shownCode
         if (pending > 0) {
             Row(
                 Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 60.dp)
@@ -460,6 +491,19 @@ private fun CameraContent(
                     "읽는 중… ${pending}장"
                 }
                 Text(pendingText, color = Color.White, fontSize = 12.sp)
+            }
+        } else if (liveScanActive && liveCode != null && !showExposure) {
+            // A QR code or barcode in view: one tap opens the link, joins the Wi-Fi or copies the text.
+            Row(
+                Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 60.dp)
+                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(20.dp))
+                    .clickable { openLiveCode(liveCode) }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.QrCode2, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(liveCode.label, color = MaterialTheme.colorScheme.onPrimary, fontSize = 13.sp, maxLines = 1)
             }
         } else if (liveScanActive && liveCount > 0 && !showExposure) {
             Text(

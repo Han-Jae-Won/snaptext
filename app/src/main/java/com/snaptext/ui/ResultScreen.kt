@@ -29,6 +29,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.GTranslate
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.TableChart
@@ -115,6 +119,9 @@ fun ResultScreen(
     var showPdfDialog by remember { mutableStateOf(false) }
     var showSummaryDialog by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
+    var showTranslate by remember { mutableStateOf(false) }
+    var showAmounts by remember { mutableStateOf(false) }
+    val speaker = rememberSpeaker()
     val image = remember(s.photo) { s.photo.asImageBitmap() }
     val accent = MaterialTheme.colorScheme.primary
 
@@ -271,6 +278,23 @@ fun ResultScreen(
                         }
                         if (text.isNotBlank()) {
                             DropdownMenuItem(
+                                text = { Text("번역") },
+                                leadingIcon = { Icon(Icons.Filled.GTranslate, contentDescription = null) },
+                                onClick = { showMenu = false; showTranslate = true },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (speaker.speaking) "읽기 멈춤" else "소리로 읽기") },
+                                leadingIcon = {
+                                    Icon(if (speaker.speaking) Icons.Filled.Stop else Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null)
+                                },
+                                onClick = { showMenu = false; speaker.toggle(text) },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("금액 계산") },
+                                leadingIcon = { Icon(Icons.Filled.Calculate, contentDescription = null) },
+                                onClick = { showMenu = false; showAmounts = true },
+                            )
+                            DropdownMenuItem(
                                 text = { Text("AI 요약") },
                                 leadingIcon = { Icon(Icons.Filled.AutoAwesome, contentDescription = null) },
                                 onClick = { showMenu = false; onTextUsed(text); showSummaryDialog = true },
@@ -334,6 +358,16 @@ fun ResultScreen(
             onDismiss = { showSummaryDialog = false },
         )
     }
+
+    if (showTranslate) {
+        TranslateDialog(
+            sourceText = text,
+            onApply = { translated -> text = translated },
+            onDismiss = { showTranslate = false },
+        )
+    }
+
+    if (showAmounts) AmountDialog(text = text, onDismiss = { showAmounts = false })
 }
 
 /** Displays merged text from multi-page batch capture, with AI summary and PDF export & share. */
