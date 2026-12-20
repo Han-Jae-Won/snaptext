@@ -12,6 +12,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +33,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.PushPin
@@ -71,6 +77,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Date
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HistoryScreen(
     vm: OcrViewModel,
@@ -90,11 +97,40 @@ fun HistoryScreen(
         )
         return
     }
-    BackHandler(onBack = onClose)
+    val context = LocalContext.current
+    // Long-press a row to pick several records, then copy, share or delete them together.
+    var picked by remember { mutableStateOf(emptySet<Long>()) }
+    val picking = picked.isNotEmpty()
+    BackHandler { if (picking) picked = emptySet() else onClose() }
+    val texts by produceState(emptyMap<Long, String>(), items) {
+        value = withContext(Dispatchers.IO) { items.associate { it.id to it.text } }
+    }
+    fun pickedText() = items.filter { it.id in picked }.mapNotNull { texts[it.id]?.takeIf(String::isNotBlank) }
+        .joinToString("\n\n")
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).statusBarsPadding().navigationBarsPadding()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로") }
-            Text("최근 기록", style = MaterialTheme.typography.titleLarge)
+        if (picking) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { picked = emptySet() }) { Icon(Icons.Filled.Close, contentDescription = "선택 취소") }
+                Text("${picked.size}개 선택", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                IconButton(onClick = {
+                    ShareHelper.copyToClipboard(context, pickedText(), "${picked.size}개 기록을 복사했어요.")
+                    picked = emptySet()
+                }) { Icon(Icons.Filled.ContentCopy, contentDescription = "복사") }
+                IconButton(onClick = {
+                    ShareHelper.openShareSheet(context, pickedText())
+                    picked = emptySet()
+                }) { Icon(Icons.Filled.Share, contentDescription = "공유") }
+                IconButton(onClick = {
+                    picked.forEach(vm::deleteHistory)
+                    Toast.makeText(context, "${picked.size}개 기록을 지웠어요.", Toast.LENGTH_SHORT).show()
+                    picked = emptySet()
+                }) { Icon(Icons.Filled.Delete, contentDescription = "삭제", tint = MaterialTheme.colorScheme.error) }
+            }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로") }
+                Text("최근 기록", style = MaterialTheme.typography.titleLarge)
+            }
         }
         var query by remember { mutableStateOf("") }
         if (items.isNotEmpty()) {
@@ -106,9 +142,6 @@ fun HistoryScreen(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
             )
-        }
-        val texts by produceState(emptyMap<Long, String>(), items) {
-            value = withContext(Dispatchers.IO) { items.associate { it.id to it.text } }
         }
         val shown = if (query.isBlank()) items else items.filter { texts[it.id]?.contains(query.trim(), ignoreCase = true) == true }
         if (items.isEmpty()) {
@@ -122,8 +155,18 @@ fun HistoryScreen(
         }
         LazyColumn {
             items(shown, key = { it.id }) { item ->
+                val isPicked = item.id in picked
+                fun togglePick() {
+                    picked = if (isPicked) picked - item.id else picked + item.id
+                }
                 Row(
-                    Modifier.fillMaxWidth().clickable { openId = item.id }.padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                    Modifier.fillMaxWidth()
+                        .background(if (isPicked) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                        .combinedClickable(
+                            onClick = { if (picking) togglePick() else openId = item.id },
+                            onLongClick = { togglePick() },
+                        )
+                        .padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Thumb(item, Modifier.size(64.dp).clip(RoundedCornerShape(8.dp)))

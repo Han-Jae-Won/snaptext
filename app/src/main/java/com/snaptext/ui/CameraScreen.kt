@@ -10,6 +10,8 @@ import android.util.Range
 import android.util.Size
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.app.Activity
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -26,6 +28,13 @@ import androidx.camera.view.PreviewView
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -70,11 +79,19 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
@@ -83,6 +100,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -95,8 +113,10 @@ import com.snaptext.ocr.MlKitOcr
 import com.snaptext.ocr.OcrLanguage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
+import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -190,16 +210,55 @@ private fun CameraContent(
     val captureExecutor = remember { Dispatchers.Default.asExecutor() }
     val busy = state is OcrUiState.Processing
     val cameraVisible = hasPermission && state is OcrUiState.Idle && !showHistory && !showSettings && settings.onboarded
-    val liveScanActive = cameraVisible && settings.livePreview && (batchMode || settings.output != OutputMode.PHOTO_SHARE)
+    val liveScanActive = cameraVisible && (settings.livePreview || settings.autoCapture) && (batchMode || settings.output != OutputMode.PHOTO_SHARE)
 
     LaunchedEffect(liveScanActive) {
         if (!liveScanActive) liveScan = null
     }
 
+    val surfaceIsLight = MaterialTheme.colorScheme.surface.luminance() > 0.5f
+    val overSurface = state is OcrUiState.Done || state is OcrUiState.BatchDone || showHistory || showSettings
+    SystemBarIcons(darkIcons = surfaceIsLight && overSurface)
+
+    val currentMode = if (batchMode) CaptureMode.BATCH else when (settings.output) {
+        OutputMode.RESULT -> CaptureMode.RESULT
+        OutputMode.AUTO_COPY -> CaptureMode.COPY
+        OutputMode.APP -> CaptureMode.APP
+        OutputMode.PHOTO_SHARE -> CaptureMode.PHOTO
+    }
+    fun selectMode(mode: CaptureMode) {
+        if (mode == currentMode) return
+        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        if (mode == CaptureMode.BATCH) {
+            if (!batchMode) vm.toggleBatchMode()
+            return
+        }
+        if (mode == CaptureMode.APP && settings.targetPackage.isNullOrEmpty()) {
+            Toast.makeText(context, "보낼 앱을 먼저 골라 주세요.", Toast.LENGTH_SHORT).show()
+            showSettings = true
+            return
+        }
+        if (batchMode) vm.toggleBatchMode()
+        val output = when (mode) {
+            CaptureMode.COPY -> OutputMode.AUTO_COPY
+            CaptureMode.APP -> OutputMode.APP
+            CaptureMode.PHOTO -> OutputMode.PHOTO_SHARE
+            else -> OutputMode.RESULT
+        }
+        vm.updateSettings { it.copy(output = output) }
+    }
+
+    val scope = rememberCoroutineScope()
+    val flash = remember { Animatable(0f) }
+
     val shoot = rememberUpdatedState {
         val activeController = cameraController
         if (activeController != null && !busy && state !is OcrUiState.Done && state !is OcrUiState.BatchDone) {
             view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            scope.launch {
+                flash.snapTo(0.5f)
+                flash.animateTo(0f, tween(220))
+            }
             vm.onCaptureStarted()
             activeController.takePicture(
                 captureExecutor,
@@ -221,6 +280,44 @@ private fun CameraContent(
                     }
                 },
             )
+        }
+    }
+
+    // Auto capture: once text is found and the frame holds still for about a second, take the shot.
+    // After an auto shot, wait until the scene changes (or text leaves the frame) before the next one.
+    val autoActive = settings.autoCapture && liveScanActive
+    var autoStable by remember { mutableIntStateOf(0) }
+    var autoPrev by remember { mutableStateOf<ScanSig?>(null) }
+    var autoShotSig by remember { mutableStateOf<ScanSig?>(null) }
+    LaunchedEffect(liveScan, autoActive) {
+        if (!autoActive) {
+            autoStable = 0
+            autoPrev = null
+            return@LaunchedEffect
+        }
+        val scan = liveScan ?: return@LaunchedEffect
+        val sig = scan.signature()
+        if (sig == null) {
+            autoStable = 0
+            autoPrev = null
+            autoShotSig = null
+            return@LaunchedEffect
+        }
+        val shot = autoShotSig
+        if (shot != null) {
+            if (sig.near(shot, 0.12f)) {
+                autoPrev = sig
+                return@LaunchedEffect
+            }
+            autoShotSig = null
+        }
+        val prev = autoPrev
+        autoPrev = sig
+        autoStable = if (prev != null && sig.near(prev, 0.02f)) autoStable + 1 else 0
+        if (autoStable >= AUTO_STABLE_SCANS) {
+            autoStable = 0
+            autoShotSig = sig
+            shoot.value()
         }
     }
 
@@ -303,34 +400,16 @@ private fun CameraContent(
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (hasPermission) {
+                    if (settings.language == OcrLanguage.ENGLISH) {
                         Text(
-                            if (batchMode) "연속 ON" else "연속",
+                            "영문",
                             color = Color.White,
                             fontSize = 12.sp,
-                            modifier = Modifier
-                                .background(
-                                    if (batchMode) MaterialTheme.colorScheme.primary else Color(0x88000000),
-                                    RoundedCornerShape(12.dp),
-                                )
-                                .clickable { vm.toggleBatchMode() }
+                            modifier = Modifier.background(Color(0x88000000), RoundedCornerShape(12.dp))
+                                .clickable { showSettings = true }
                                 .padding(horizontal = 10.dp, vertical = 4.dp),
                         )
                     }
-                    // Current output mode badge; tap to change.
-                    Text(
-                        when (settings.output) {
-                            OutputMode.RESULT -> "결과 보기"
-                            OutputMode.AUTO_COPY -> "바로 복사"
-                            OutputMode.APP -> "${settings.targetLabel ?: "앱"}(으)로 보내기"
-                            OutputMode.PHOTO_SHARE -> "사진 바로 공유"
-                        } + if (settings.output != OutputMode.PHOTO_SHARE && settings.language == OcrLanguage.ENGLISH) " · 영문" else "",
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        modifier = Modifier.background(Color(0x88000000), RoundedCornerShape(12.dp))
-                            .clickable { showSettings = true }
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                    )
                     IconButton(onClick = { showSettings = true }) {
                         Icon(Icons.Filled.Settings, contentDescription = "설정", tint = Color.White)
                     }
@@ -384,7 +463,7 @@ private fun CameraContent(
             }
         } else if (liveScanActive && liveCount > 0 && !showExposure) {
             Text(
-                "글자 ${liveCount}줄 감지됨",
+                if (autoActive && autoStable > 0) "그대로 계세요… 자동으로 찍어요" else "글자 ${liveCount}줄 감지됨",
                 color = Color(0xFFB3E5FC),
                 fontSize = 12.sp,
                 modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 60.dp)
@@ -396,7 +475,7 @@ private fun CameraContent(
         // Multi-page batch bar above shutter
         if (batchPages.isNotEmpty()) {
             Row(
-                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 124.dp)
+                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 164.dp)
                     .background(Color(0xCC111111), RoundedCornerShape(24.dp))
                     .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -408,6 +487,21 @@ private fun CameraContent(
                     Icon(Icons.Filled.Close, contentDescription = "모은 페이지 지우기", tint = Color.White)
                 }
             }
+        }
+
+        // Shutter flash
+        if (flash.value > 0f) {
+            Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = flash.value)))
+        }
+
+        // Capture modes, swipe or tap to change (like a camera app's mode strip)
+        if (hasPermission) {
+            ModeTabs(
+                current = currentMode,
+                appLabel = settings.targetLabel,
+                onSelect = { selectMode(it) },
+                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 116.dp),
+            )
         }
 
         // Shutter
@@ -438,14 +532,27 @@ private fun CameraContent(
         }
 
         when (val s = state) {
-            OcrUiState.Processing -> Box(Modifier.fillMaxSize().background(Color(0x66000000))) {
+            is OcrUiState.Processing -> Box(Modifier.fillMaxSize().background(Color(0x66000000))) {
                 BackHandler(onBack = vm::cancel)
-                Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator()
-                    Spacer(Modifier.height(12.dp))
-                    Text("글자 읽는 중…", color = Color.White)
-                    Spacer(Modifier.height(16.dp))
-                    OutlinedButton(onClick = vm::cancel) { Text("취소", color = Color.White) }
+                val photo = s.photo
+                if (photo != null) {
+                    val image = remember(photo) { photo.asImageBitmap() }
+                    Image(
+                        image,
+                        contentDescription = null,
+                        contentScale = if (s.fill) ContentScale.Crop else ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize().background(Color.Black),
+                    )
+                }
+                ScanLine(Modifier.fillMaxSize())
+                Row(
+                    Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 40.dp)
+                        .background(Color(0xAA000000), RoundedCornerShape(24.dp))
+                        .padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("글자 읽는 중…", color = Color.White, fontSize = 14.sp)
+                    TextButton(onClick = vm::cancel) { Text("취소", color = Color.White) }
                 }
             }
             is OcrUiState.Done -> {
@@ -675,7 +782,7 @@ private fun Onboarding(onDone: () -> Unit) {
                 "찍으면 바로 글자를 읽어요. 인터넷 없이 폰 안에서만 처리해요.",
                 "화면을 탭하면 초점, 두 손가락으로 확대, 볼륨키로도 찍을 수 있어요.",
                 "왼쪽 위 플래시 버튼은 꺼짐 → 플래시 → 손전등 순으로 바뀌고, 밝기도 조절할 수 있어요.",
-                "\"연속\" 버튼을 켜면 여러 페이지를 찍어 한 번에 합칠 수 있어요.",
+                "셔터 위 모드를 넘기면 결과 보기 · 바로 복사 · 앱으로 · 사진 공유 · 연속(여러 장 합치기)을 고를 수 있어요.",
                 "왼쪽 아래는 갤러리 불러오기, 오른쪽 아래는 고정·검색·재인식이 되는 최근 기록이에요.",
                 "다른 앱에서 이미지를 공유 → 스냅텍스트로 보내도 바로 읽어줘요.",
             ).forEach {
@@ -683,6 +790,122 @@ private fun Onboarding(onDone: () -> Unit) {
             }
             Spacer(Modifier.height(24.dp))
             Button(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("시작하기") }
+        }
+    }
+}
+
+private const val AUTO_STABLE_SCANS = 2 // consecutive still frames after the first (~1 s at the live-scan pace)
+
+/** Rough fingerprint of what the live scan sees: how many lines and where their centre is (0..1). */
+private class ScanSig(val count: Int, val cx: Float, val cy: Float) {
+    fun near(o: ScanSig, tol: Float): Boolean =
+        abs(cx - o.cx) < tol && abs(cy - o.cy) < tol &&
+            abs(count - o.count) <= max(1, (0.25f * max(count, o.count)).toInt())
+}
+
+private fun LiveScanResult.signature(): ScanSig? {
+    if (boxes.size < 2 || imageWidth <= 0 || imageHeight <= 0) return null
+    var sx = 0f
+    var sy = 0f
+    boxes.forEach { b -> b.corners.forEach { sx += it.x; sy += it.y } }
+    val n = boxes.size * 4
+    return ScanSig(boxes.size, sx / n / imageWidth, sy / n / imageHeight)
+}
+
+private enum class CaptureMode(val label: String) {
+    RESULT("결과 보기"),
+    COPY("바로 복사"),
+    APP("앱으로"),
+    PHOTO("사진 공유"),
+    BATCH("연속"),
+}
+
+@Composable
+private fun ModeTabs(
+    current: CaptureMode,
+    appLabel: String?,
+    onSelect: (CaptureMode) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val modes = CaptureMode.entries
+    val latestCurrent by rememberUpdatedState(current)
+    Row(
+        modifier
+            .fillMaxWidth()
+            .pointerInput(Unit) {
+                var drag = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { drag = 0f },
+                    onDragEnd = {
+                        val i = modes.indexOf(latestCurrent)
+                        val threshold = 40.dp.toPx()
+                        if (drag < -threshold && i < modes.lastIndex) onSelect(modes[i + 1])
+                        if (drag > threshold && i > 0) onSelect(modes[i - 1])
+                    },
+                ) { change, dx ->
+                    change.consume()
+                    drag += dx
+                }
+            }
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        modes.forEach { mode ->
+            val selected = mode == current
+            val label = if (mode == CaptureMode.APP && !appLabel.isNullOrBlank()) appLabel.take(6) else mode.label
+            Text(
+                label,
+                color = if (selected) Color(0xFFFFD54F) else Color.White.copy(alpha = 0.8f),
+                fontSize = 13.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                maxLines = 1,
+                modifier = Modifier
+                    .background(if (selected) Color(0x99000000) else Color.Transparent, RoundedCornerShape(14.dp))
+                    .clickable { onSelect(mode) }
+                    .padding(horizontal = 9.dp, vertical = 5.dp),
+            )
+        }
+    }
+}
+
+/** A soft band that sweeps up and down while text is being read. */
+@Composable
+private fun ScanLine(modifier: Modifier) {
+    val transition = rememberInfiniteTransition(label = "scan")
+    val p by transition.animateFloat(
+        initialValue = 0.08f,
+        targetValue = 0.92f,
+        animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Reverse),
+        label = "scanPos",
+    )
+    val accent = MaterialTheme.colorScheme.primary
+    Canvas(modifier) {
+        val y = size.height * p
+        val band = 72.dp.toPx()
+        drawRect(
+            Brush.verticalGradient(
+                listOf(Color.Transparent, accent.copy(alpha = 0.35f), Color.Transparent),
+                startY = y - band,
+                endY = y + band,
+            ),
+            topLeft = androidx.compose.ui.geometry.Offset(0f, y - band),
+            size = androidx.compose.ui.geometry.Size(size.width, band * 2),
+        )
+        drawLine(accent, androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Offset(size.width, y), strokeWidth = 2.dp.toPx())
+    }
+}
+
+/** Status/navigation bar icon colour: dark icons over light screens, light icons over the camera. */
+@Composable
+private fun SystemBarIcons(darkIcons: Boolean) {
+    val view = LocalView.current
+    if (view.isInEditMode) return
+    SideEffect {
+        val window = (view.context as? Activity)?.window ?: return@SideEffect
+        WindowCompat.getInsetsController(window, view).apply {
+            isAppearanceLightStatusBars = darkIcons
+            isAppearanceLightNavigationBars = darkIcons
         }
     }
 }

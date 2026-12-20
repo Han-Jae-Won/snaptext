@@ -117,6 +117,18 @@ class JoinLinesTest {
     }
 
     @Test
+    fun tableTextSeparatesCellsWithTabs() {
+        val items = listOf(
+            box(0f, 0f, 60f) to "아메리카노",
+            box(64f, 0f, 30f) to "ICE",
+            box(600f, 0f, 80f) to "4,500",
+            box(0f, 26f, 60f) to "합계",
+            box(600f, 26f, 80f) to "4,500",
+        )
+        assertEquals("아메리카노 ICE\t4,500\n합계\t4,500", joinLinesAsTable(items))
+    }
+
+    @Test
     fun returnsEmptyForEmptyInput() {
         assertEquals("", joinLines(emptyList(), mergeParagraphs = true))
     }

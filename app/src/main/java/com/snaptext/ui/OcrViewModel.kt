@@ -31,7 +31,8 @@ import kotlin.math.max
 
 sealed interface OcrUiState {
     data object Idle : OcrUiState
-    data object Processing : OcrUiState
+    /** Reading text. [photo] is the frozen shot shown under the scan effect ([fill]: crop like the camera preview). */
+    data class Processing(val photo: Bitmap? = null, val fill: Boolean = true) : OcrUiState
     data class Done(
         val result: OcrResult,
         val photo: Bitmap,
@@ -100,10 +101,10 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun onCaptureStarted() {
-        if (!runsInBackground) _state.value = OcrUiState.Processing
+        if (!runsInBackground) _state.value = OcrUiState.Processing()
     }
 
-    fun process(bitmap: Bitmap) {
+    fun process(bitmap: Bitmap, fromCamera: Boolean = true) {
         if (_batchMode.value) {
             _pending.update { it + 1 }
             viewModelScope.launch {
@@ -168,7 +169,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
             }
             return
         }
-        _state.value = OcrUiState.Processing
+        _state.value = OcrUiState.Processing(bitmap, fill = fromCamera)
         foreground?.cancel()
         foreground = viewModelScope.launch {
             _state.value = try {
@@ -208,7 +209,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Opens a saved history photo in ResultScreen with fresh OCR boxes for box selection or re-recognition. */
     fun openHistoryInResult(item: HistoryItem) {
-        _state.value = OcrUiState.Processing
+        _state.value = OcrUiState.Processing()
         foreground?.cancel()
         foreground = viewModelScope.launch {
             _state.value = try {
@@ -278,7 +279,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         onCaptureStarted()
         viewModelScope.launch {
             val bitmap = withContext(Dispatchers.IO) { runCatching { decode(uri) }.getOrNull() }
-            if (bitmap == null) _state.value = OcrUiState.Error("이미지를 열 수 없어요.") else process(bitmap)
+            if (bitmap == null) _state.value = OcrUiState.Error("이미지를 열 수 없어요.") else process(bitmap, fromCamera = false)
         }
     }
 

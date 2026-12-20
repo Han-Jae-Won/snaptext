@@ -30,6 +30,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SelectAll
@@ -39,6 +41,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -79,6 +83,7 @@ import com.snaptext.ShareHelper
 import com.snaptext.ocr.OcrLanguage
 import com.snaptext.ocr.Pt
 import com.snaptext.ocr.joinLines
+import com.snaptext.ocr.joinLinesAsTable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -109,7 +114,9 @@ fun ResultScreen(
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
     var showPdfDialog by remember { mutableStateOf(false) }
     var showSummaryDialog by remember { mutableStateOf(false) }
+    var showMenu by remember { mutableStateOf(false) }
     val image = remember(s.photo) { s.photo.asImageBitmap() }
+    val accent = MaterialTheme.colorScheme.primary
 
     fun recompute(nextSelected: Set<Int>, nextMerge: Boolean) {
         selected = nextSelected
@@ -183,8 +190,8 @@ fun ResultScreen(
                         moveTo(c[0].x, c[0].y); c.drop(1).forEach { lineTo(it.x, it.y) }; close()
                     }
                     if (i in selected) {
-                        drawPath(path, Color(0x403D8BFF))
-                        drawPath(path, Color(0xFF3D8BFF), style = Stroke(1.5.dp.toPx()))
+                        drawPath(path, accent.copy(alpha = 0.25f))
+                        drawPath(path, accent, style = Stroke(1.5.dp.toPx()))
                     } else {
                         drawPath(path, Color(0x99FFFFFF), style = Stroke(1.dp.toPx()))
                     }
@@ -205,10 +212,8 @@ fun ResultScreen(
         }
 
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
+            // Only the paragraph toggle stays visible; everything else lives in the "⋯" menu.
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (pieces.isNotEmpty()) {
                     FilterChip(
                         selected = mergeParagraphs,
@@ -217,44 +222,66 @@ fun ResultScreen(
                         leadingIcon = { Icon(Icons.Filled.WrapText, contentDescription = null, modifier = Modifier.size(16.dp)) },
                     )
                 }
-                AssistChip(
-                    onClick = { onReRecognize(nextLang) },
-                    enabled = !s.reRecognizing,
-                    label = { Text(nextLangLabel) },
-                    leadingIcon = { Icon(Icons.Filled.Translate, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                )
-                if (pieces.isNotEmpty()) {
-                    AssistChip(
-                        onClick = {
-                            val next = if (allSelected) emptySet() else pieces.indices.toSet()
-                            recompute(next, mergeParagraphs)
-                        },
-                        label = { Text(if (allSelected) "선택 해제" else "전체 선택") },
-                        leadingIcon = { Icon(Icons.Filled.SelectAll, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    )
-                }
-                if (pieces.isNotEmpty() && canReset) {
-                    AssistChip(
-                        onClick = {
-                            selected = pieces.indices.toSet()
-                            mergeParagraphs = initialMergeParagraphs
-                            text = r.text
-                        },
-                        label = { Text("되돌리기") },
-                        leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    )
-                }
-                if (text.isNotBlank()) {
-                    AssistChip(
-                        onClick = { onTextUsed(text); showSummaryDialog = true },
-                        label = { Text("AI 요약") },
-                        leadingIcon = { Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    )
-                    AssistChip(
-                        onClick = { onTextUsed(text); showPdfDialog = true },
-                        label = { Text("PDF") },
-                        leadingIcon = { Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    )
+                Spacer(Modifier.weight(1f))
+                Box {
+                    IconButton(onClick = { showMenu = true }) {
+                        Icon(Icons.Filled.MoreHoriz, contentDescription = "더 보기")
+                    }
+                    DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text(nextLangLabel) },
+                            enabled = !s.reRecognizing,
+                            leadingIcon = { Icon(Icons.Filled.Translate, contentDescription = null) },
+                            onClick = { showMenu = false; onReRecognize(nextLang) },
+                        )
+                        if (pieces.isNotEmpty()) {
+                            DropdownMenuItem(
+                                text = { Text(if (allSelected) "선택 해제" else "전체 선택") },
+                                leadingIcon = { Icon(Icons.Filled.SelectAll, contentDescription = null) },
+                                onClick = {
+                                    showMenu = false
+                                    recompute(if (allSelected) emptySet() else pieces.indices.toSet(), mergeParagraphs)
+                                },
+                            )
+                        }
+                        if (pieces.isNotEmpty() && canReset) {
+                            DropdownMenuItem(
+                                text = { Text("되돌리기") },
+                                leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null) },
+                                onClick = {
+                                    showMenu = false
+                                    selected = pieces.indices.toSet()
+                                    mergeParagraphs = initialMergeParagraphs
+                                    text = r.text
+                                },
+                            )
+                        }
+                        if (selected.isNotEmpty()) {
+                            DropdownMenuItem(
+                                text = { Text("표로 복사 (엑셀용)") },
+                                leadingIcon = { Icon(Icons.Filled.TableChart, contentDescription = null) },
+                                onClick = {
+                                    showMenu = false
+                                    val table = joinLinesAsTable(
+                                        pieces.filterIndexed { i, _ -> i in selected }.map { it.box to it.text },
+                                    )
+                                    ShareHelper.copyToClipboard(context, table, "표로 복사했어요. 엑셀이나 시트에 붙여 넣으세요.")
+                                },
+                            )
+                        }
+                        if (text.isNotBlank()) {
+                            DropdownMenuItem(
+                                text = { Text("AI 요약") },
+                                leadingIcon = { Icon(Icons.Filled.AutoAwesome, contentDescription = null) },
+                                onClick = { showMenu = false; onTextUsed(text); showSummaryDialog = true },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("PDF로 저장") },
+                                leadingIcon = { Icon(Icons.Filled.PictureAsPdf, contentDescription = null) },
+                                onClick = { showMenu = false; onTextUsed(text); showPdfDialog = true },
+                            )
+                        }
+                    }
                 }
             }
 

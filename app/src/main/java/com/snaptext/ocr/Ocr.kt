@@ -70,6 +70,42 @@ fun joinLines(items: List<Pair<TextBox, String>>, mergeParagraphs: Boolean = fal
 
 private typealias Item = Pair<TextBox, String>
 
+/**
+ * Text for pasting into a spreadsheet: one row per line, with a tab wherever the pieces of a row
+ * are clearly apart (separate cells), so receipts and tables land in separate columns.
+ */
+fun joinLinesAsTable(items: List<Pair<TextBox, String>>): String {
+    if (items.isEmpty()) return ""
+    val upright = deskew(items)
+    val lineH = median(upright.map { it.first.height }).coerceAtLeast(1f)
+    return groupRows(upright).joinToString("\n") { row ->
+        val sorted = row.sortedBy { it.first.minX }
+        val sb = StringBuilder(sorted[0].second.trim())
+        for (i in 1 until sorted.size) {
+            val gap = sorted[i].first.minX - sorted[i - 1].first.maxX
+            sb.append(if (gap > lineH) '\t' else ' ').append(sorted[i].second.trim())
+        }
+        sb.toString()
+    }
+}
+
+/** Groups pieces into rows: pieces whose vertical centres are close share a row. */
+private fun groupRows(items: List<Item>): List<List<Item>> {
+    val lines = ArrayList<MutableList<Item>>()
+    for (item in items.sortedBy { it.first.centerY }) {
+        val line = lines.lastOrNull()
+        if (line != null) {
+            val ref = line.last().first
+            if (abs(item.first.centerY - ref.centerY) < 0.5f * min(ref.height, item.first.height)) {
+                line += item
+                continue
+            }
+        }
+        lines += mutableListOf(item)
+    }
+    return lines
+}
+
 private fun median(values: List<Float>): Float {
     if (values.isEmpty()) return 0f
     val sorted = values.sorted()
@@ -162,18 +198,7 @@ private class Layout(val lineH: Float) {
  */
 private fun joinRegion(items: List<Item>, mergeParagraphs: Boolean): String {
     if (items.isEmpty()) return ""
-    val lines = ArrayList<MutableList<Item>>()
-    for (item in items.sortedBy { it.first.centerY }) {
-        val line = lines.lastOrNull()
-        if (line != null) {
-            val ref = line.last().first
-            if (abs(item.first.centerY - ref.centerY) < 0.5f * min(ref.height, item.first.height)) {
-                line += item
-                continue
-            }
-        }
-        lines += mutableListOf(item)
-    }
+    val lines = groupRows(items)
     val texts = lines.map { l -> l.sortedBy { it.first.minX }.joinToString(" ") { it.second } }
     if (!mergeParagraphs || lines.size < 2) return texts.joinToString("\n")
 

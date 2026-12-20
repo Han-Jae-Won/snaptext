@@ -108,6 +108,12 @@ fun SettingsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> Uni
             onCheckedChange = { checked -> onChange { it.copy(livePreview = checked) } },
         )
         ToggleRow(
+            title = "자동 촬영",
+            subtitle = "글자가 잡히고 폰이 잠깐 멈추면 알아서 찍어요",
+            checked = settings.autoCapture,
+            onCheckedChange = { checked -> onChange { it.copy(autoCapture = checked) } },
+        )
+        ToggleRow(
             title = "기본 문단 합치기",
             subtitle = "줄 끝에서 끊긴 문장을 자동으로 한 줄로 이어 붙여요",
             checked = settings.mergeParagraphs,
