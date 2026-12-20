@@ -50,6 +50,73 @@ class JoinLinesTest {
     }
 
     @Test
+    fun readsTwoColumnPageColumnByColumn() {
+        // Rows of both columns sit at the same heights, as in a typeset two-column page.
+        val items = listOf(
+            box(0f, 0f, 400f) to "왼쪽 첫 줄",
+            box(460f, 0f, 400f) to "오른쪽 첫 줄",
+            box(0f, 26f, 400f) to "왼쪽 둘째 줄",
+            box(460f, 26f, 400f) to "오른쪽 둘째 줄",
+            box(0f, 52f, 400f) to "왼쪽 셋째 줄",
+            box(460f, 52f, 400f) to "오른쪽 셋째 줄",
+        )
+        assertEquals(
+            "왼쪽 첫 줄\n왼쪽 둘째 줄\n왼쪽 셋째 줄\n오른쪽 첫 줄\n오른쪽 둘째 줄\n오른쪽 셋째 줄",
+            joinLines(items),
+        )
+    }
+
+    @Test
+    fun readsTitleBeforeColumns() {
+        val items = listOf(
+            box(0f, 0f, 860f) to "제목",
+            box(0f, 50f, 400f) to "왼쪽 1",
+            box(460f, 62f, 400f) to "오른쪽 1",
+            box(0f, 76f, 400f) to "왼쪽 2",
+            box(460f, 88f, 400f) to "오른쪽 2",
+        )
+        assertEquals("제목\n왼쪽 1\n왼쪽 2\n오른쪽 1\n오른쪽 2", joinLines(items))
+    }
+
+    @Test
+    fun keepsReceiptRowsTogether() {
+        val items = listOf(
+            box(0f, 0f, 300f) to "아메리카노",
+            box(600f, 0f, 80f) to "4,500",
+            box(0f, 26f, 300f) to "카페라떼",
+            box(600f, 26f, 80f) to "5,000",
+            box(0f, 52f, 300f) to "합계",
+            box(600f, 52f, 80f) to "9,500",
+        )
+        assertEquals("아메리카노 4,500\n카페라떼 5,000\n합계 9,500", joinLines(items))
+    }
+
+    private fun rotated(b: TextBox, deg: Double): TextBox {
+        val a = Math.toRadians(deg)
+        val c = Math.cos(a).toFloat()
+        val s = Math.sin(a).toFloat()
+        return TextBox(b.corners.map { Pt(it.x * c - it.y * s, it.x * s + it.y * c) }, b.score)
+    }
+
+    @Test
+    fun keepsRowsTogetherOnTiltedPhoto() {
+        // A receipt photographed at 8 degrees: the price sits ~80px lower than its item name.
+        val items = listOf(
+            box(0f, 0f, 300f) to "아메리카노",
+            box(600f, 0f, 80f) to "4,500",
+            box(0f, 30f, 300f) to "카페라떼",
+            box(600f, 30f, 80f) to "5,000",
+        ).map { (b, t) -> rotated(b, 8.0) to t }
+        assertEquals("아메리카노 4,500\n카페라떼 5,000", joinLines(items))
+    }
+
+    @Test
+    fun doesNotMergeShortListItems() {
+        val items = listOf(box(0f, 0f, 40f) to "사과", box(0f, 26f, 60f) to "바나나")
+        assertEquals("사과\n바나나", joinLines(items, mergeParagraphs = true))
+    }
+
+    @Test
     fun returnsEmptyForEmptyInput() {
         assertEquals("", joinLines(emptyList(), mergeParagraphs = true))
     }

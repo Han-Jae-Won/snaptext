@@ -24,13 +24,34 @@ class HistoryStore(context: Context) {
     private val dir = File(context.filesDir, "history").apply { mkdirs() }
     private val pinnedFile = File(dir, "pinned.txt")
 
-    fun save(photo: Bitmap, text: String): Long = synchronized(lock) {
+    /** Reserves a unique id, so a result can show before its files are written with [save]. */
+    fun newId(): Long = synchronized(lock) {
         val id = maxOf(System.currentTimeMillis(), lastId + 1)
         lastId = id
-        File(dir, "$id.jpg").outputStream().use { photo.compress(Bitmap.CompressFormat.JPEG, 88, it) }
-        File(dir, "$id.txt").writeText(text)
-        trimLocked()
         id
+    }
+
+    fun save(photo: Bitmap, text: String): Long = newId().also { save(it, photo, text) }
+
+    /** Writes the photo (scaled down to [MAX_PHOTO_SIDE]) and text under a reserved [id]. */
+    fun save(id: Long, photo: Bitmap, text: String) {
+        val scaled = scaledForStorage(photo)
+        try {
+            synchronized(lock) {
+                File(dir, "$id.jpg").outputStream().use { scaled.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+                File(dir, "$id.txt").writeText(text)
+                trimLocked()
+            }
+        } finally {
+            if (scaled !== photo) scaled.recycle()
+        }
+    }
+
+    private fun scaledForStorage(photo: Bitmap): Bitmap {
+        val longest = maxOf(photo.width, photo.height)
+        if (longest <= MAX_PHOTO_SIDE) return photo
+        val s = MAX_PHOTO_SIDE.toFloat() / longest
+        return Bitmap.createScaledBitmap(photo, (photo.width * s).toInt(), (photo.height * s).toInt(), true)
     }
 
     fun updateText(id: Long, text: String) = synchronized(lock) {
@@ -95,6 +116,8 @@ class HistoryStore(context: Context) {
 
     companion object {
         const val MAX_ITEMS = 200
+        /** Long side of saved photos: plenty to read and re-recognise text, about a third of the camera's size. */
+        const val MAX_PHOTO_SIDE = 2048
         private val lock = Any()
         private var lastId = 0L
 

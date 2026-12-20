@@ -54,6 +54,8 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private val history = HistoryStore(app)
+    /** History writes run one at a time in order, so an edit never lands before its photo is saved. */
+    private val historyIo = Dispatchers.IO.limitedParallelism(1)
     private val _historyItems = MutableStateFlow<List<HistoryItem>>(emptyList())
     val historyItems: StateFlow<List<HistoryItem>> = _historyItems
 
@@ -106,7 +108,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
             _pending.update { it + 1 }
             viewModelScope.launch {
                 try {
-                    val done = recognize(bitmap)
+                    val done = recognize(bitmap, waitForSave = true)
                     val text = done.result.text
                     if (text.isBlank()) {
                         toast("인식된 텍스트가 없습니다.")
@@ -190,7 +192,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val result = MlKitOcr.recognize(current.photo, lang, settings.value.mergeParagraphs)
                 if (current.historyId != null && result.text.isNotBlank()) {
-                    withContext(Dispatchers.IO) { history.updateText(current.historyId, result.text) }
+                    withContext(historyIo) { history.updateText(current.historyId, result.text) }
                     refreshHistory()
                 }
                 _state.value = current.copy(result = result, language = lang, reRecognizing = false)
@@ -236,14 +238,21 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = OcrUiState.Idle
     }
 
-    private suspend fun recognize(bitmap: Bitmap): OcrUiState.Done {
+    /**
+     * Runs OCR and saves the shot to history. The result is returned as soon as the text is read;
+     * the photo is written in the background unless [waitForSave] (batch pages need the file for the PDF).
+     */
+    private suspend fun recognize(bitmap: Bitmap, waitForSave: Boolean = false): OcrUiState.Done {
         val s = settings.value
         val result = MlKitOcr.recognize(bitmap, s.language, s.mergeParagraphs)
         Log.i(TAG, "OCR ${result.elapsedMs}ms boxes=${result.boxCount} size=${result.imageWidth}x${result.imageHeight}\n${result.text}")
-        val id = if (result.text.isNotBlank()) {
-            withContext(Dispatchers.IO) { runCatching { history.save(bitmap, result.text) }.getOrNull() }
-        } else null
-        refreshHistory()
+        if (result.text.isBlank()) return OcrUiState.Done(result, bitmap, null, s.language)
+        val id = history.newId()
+        val save = viewModelScope.launch(historyIo) {
+            runCatching { history.save(id, bitmap, result.text) }.onFailure { Log.e(TAG, "History save failed", it) }
+            _historyItems.value = history.list()
+        }
+        if (waitForSave) save.join()
         return OcrUiState.Done(result, bitmap, id, s.language)
     }
 
@@ -297,15 +306,15 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
 
     fun updateHistoryText(id: Long?, text: String) {
         if (id == null) return
-        viewModelScope.launch(Dispatchers.IO) { history.updateText(id, text); refreshHistory() }
+        viewModelScope.launch(historyIo) { history.updateText(id, text); refreshHistory() }
     }
 
     fun deleteHistory(id: Long) {
-        viewModelScope.launch(Dispatchers.IO) { history.delete(id); refreshHistory() }
+        viewModelScope.launch(historyIo) { history.delete(id); refreshHistory() }
     }
 
     fun togglePinHistory(id: Long) {
-        viewModelScope.launch(Dispatchers.IO) { history.togglePin(id); refreshHistory() }
+        viewModelScope.launch(historyIo) { history.togglePin(id); refreshHistory() }
     }
 
     private fun refreshHistory() {
