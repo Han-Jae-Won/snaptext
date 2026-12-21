@@ -25,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Visibility
@@ -71,6 +72,11 @@ import kotlinx.coroutines.withContext
 fun SettingsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> Unit, onClose: () -> Unit) {
     var pickApp by remember { mutableStateOf(false) }
     var editApiKey by remember { mutableStateOf(false) }
+    var showHelp by remember { mutableStateOf(false) }
+    if (showHelp) {
+        HelpScreen(onClose = { showHelp = false })
+        return
+    }
     BackHandler(onBack = onClose)
 
     Column(
@@ -79,7 +85,12 @@ fun SettingsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> Uni
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로") }
-            Text("설정", style = MaterialTheme.typography.titleLarge)
+            Text("설정", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            TextButton(onClick = { showHelp = true }) {
+                Icon(Icons.AutoMirrored.Filled.HelpOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("도움말")
+            }
         }
 
         Section("찍은 뒤에")

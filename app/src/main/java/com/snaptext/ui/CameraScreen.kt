@@ -829,6 +829,7 @@ private fun Onboarding(onDone: () -> Unit) {
                 "셔터 위 모드를 넘기면 결과 보기 · 바로 복사 · 앱으로 · 사진 공유 · 연속(여러 장 합치기)을 고를 수 있어요.",
                 "왼쪽 아래는 갤러리 불러오기, 오른쪽 아래는 고정·검색·재인식이 되는 최근 기록이에요.",
                 "다른 앱에서 이미지를 공유 → 스냅텍스트로 보내도 바로 읽어줘요.",
+                "모르는 게 있으면 오른쪽 위 설정 → 도움말을 보세요.",
             ).forEach {
                 Text("•  $it", color = Color.White, modifier = Modifier.padding(vertical = 6.dp))
             }
