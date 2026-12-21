@@ -365,3 +365,25 @@ fun medianLineHeight(pieces: List<OcrPiece>): Float = median(pieces.map { it.box
 fun List<OcrPiece>.scaled(f: Float): List<OcrPiece> = if (f == 1f) this else map { p ->
     OcrPiece(TextBox(p.box.corners.map { Pt(it.x * f, it.y * f) }, p.box.score), p.text)
 }
+
+/**
+ * The host to show for a link read from a QR code, or null when it isn't a plain http(s) address
+ * with a host (then the code is treated as text). The whole host is shown, never cut, so that
+ * naver.com.login-check.example can't pass for naver.com.
+ */
+fun qrLinkHost(url: String): String? {
+    val uri = runCatching { java.net.URI(url.trim()) }.getOrNull() ?: return null
+    val scheme = uri.scheme?.lowercase() ?: return null
+    if (scheme != "http" && scheme != "https") return null
+    return uri.host?.takeIf { it.isNotBlank() }?.lowercase()
+}
+
+/** A warning to show before opening a QR link, or null when nothing looks off. */
+fun qrLinkWarning(url: String): String? {
+    val host = qrLinkHost(url) ?: return null
+    return when {
+        host.split('.').any { it.startsWith("xn--") } -> "주소에 다른 나라 글자가 섞여 있어요. 비슷하게 생긴 가짜 사이트일 수 있어요."
+        url.trim().startsWith("http://", ignoreCase = true) -> "암호화되지 않은(http) 주소예요. 로그인이나 결제는 하지 마세요."
+        else -> null
+    }
+}

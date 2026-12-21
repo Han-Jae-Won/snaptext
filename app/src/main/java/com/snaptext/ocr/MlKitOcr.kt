@@ -203,10 +203,10 @@ object MlKitOcr {
             val ssid = w.ssid.orEmpty()
             return LiveCode(LiveCode.Kind.WIFI, raw, "Wi-Fi 연결 · ${ssid.take(16)}", ssid.ifEmpty { null }, w.password.orEmpty())
         }
-        val url = b.url?.url ?: raw.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) }
-        if (url != null) {
-            return LiveCode(LiveCode.Kind.URL, url, "열기 · " + url.removePrefix("https://").removePrefix("http://").take(24))
-        }
+        // Only http(s) links open; the label shows the whole host so a look-alike address can't hide.
+        val url = (b.url?.url ?: raw).trim()
+        val host = qrLinkHost(url)
+        if (host != null) return LiveCode(LiveCode.Kind.URL, url, "열기 · $host")
         return LiveCode(LiveCode.Kind.TEXT, raw, "복사 · ${raw.take(20)}")
     }
 }

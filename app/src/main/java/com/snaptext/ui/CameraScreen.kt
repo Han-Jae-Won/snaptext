@@ -63,6 +63,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -305,11 +306,42 @@ private fun CameraContent(
             shownCode = null
         }
     }
+    // A QR link opens only after the full address is shown and confirmed.
+    var confirmUrl by remember { mutableStateOf<String?>(null) }
+    confirmUrl?.let { url ->
+        AlertDialog(
+            onDismissRequest = { confirmUrl = null },
+            title = { Text("이 주소를 열까요?") },
+            text = {
+                Column {
+                    Text(com.snaptext.ocr.qrLinkHost(url).orEmpty(), fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(4.dp))
+                    Text(url, fontSize = 13.sp)
+                    com.snaptext.ocr.qrLinkWarning(url)?.let {
+                        Spacer(Modifier.height(8.dp))
+                        Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmUrl = null
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }.onFailure { ShareHelper.copyToClipboard(context, url, "링크를 복사했어요.") }
+                }) { Text("열기") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    confirmUrl = null
+                    ShareHelper.copyToClipboard(context, url, "링크를 복사했어요.")
+                }) { Text("복사만") }
+            },
+        )
+    }
     fun openLiveCode(code: LiveCode) {
         when (code.kind) {
-            LiveCode.Kind.URL -> runCatching {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(code.value)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }.onFailure { ShareHelper.copyToClipboard(context, code.value, "링크를 복사했어요.") }
+            LiveCode.Kind.URL -> confirmUrl = code.value
             LiveCode.Kind.WIFI -> SmartActions.connectWifi(context, code.ssid, code.password.orEmpty())
             LiveCode.Kind.TEXT -> ShareHelper.copyToClipboard(context, code.value, "복사했어요 · ${code.value.take(30)}")
         }
