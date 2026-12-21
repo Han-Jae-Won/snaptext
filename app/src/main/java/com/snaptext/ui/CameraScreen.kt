@@ -258,9 +258,11 @@ private fun CameraContent(
     val scope = rememberCoroutineScope()
     val flash = remember { Animatable(0f) }
 
+    var autoShot by remember { mutableStateOf(false) }
     val shoot = rememberUpdatedState {
         val activeController = cameraController
         if (activeController != null && !busy && state !is OcrUiState.Done && state !is OcrUiState.BatchDone) {
+            val isAuto = autoShot
             view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             scope.launch {
                 flash.snapTo(0.5f)
@@ -279,7 +281,7 @@ private fun CameraContent(
                         } finally {
                             image.close()
                         }
-                        mainExecutor.execute { vm.process(bitmap) }
+                        mainExecutor.execute { vm.process(bitmap, auto = isAuto) }
                     }
 
                     override fun onError(exception: ImageCaptureException) {
@@ -347,7 +349,17 @@ private fun CameraContent(
         if (autoStable >= AUTO_STABLE_SCANS) {
             autoStable = 0
             autoShotSig = sig
+            autoShot = true
             shoot.value()
+            autoShot = false
+        }
+    }
+
+    // A blurry automatic shot was dropped: arm auto capture again for the same scene.
+    LaunchedEffect(Unit) {
+        vm.retake.collect {
+            autoShotSig = null
+            autoStable = 0
         }
     }
 
@@ -692,7 +704,7 @@ private fun CameraPreviewLayer(
             imageCaptureMode = ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY
             imageCaptureResolutionSelector = ResolutionSelector.Builder()
                 .setResolutionStrategy(
-                    ResolutionStrategy(Size(2560, 1920), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER),
+                    ResolutionStrategy(Size(4032, 3024), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER),
                 )
                 .build()
             imageAnalysisBackpressureStrategy = ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST

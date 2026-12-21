@@ -24,6 +24,8 @@ data class OcrResult(
     val imageWidth: Int,
     val imageHeight: Int,
     val elapsedMs: Long,
+    /** The photo looks shaken or out of focus, so the text may be wrong. */
+    val blurry: Boolean = false,
 )
 
 /** A point in image coordinates. */
@@ -238,4 +240,100 @@ private fun joinRegion(items: List<Item>, mergeParagraphs: Boolean): String {
         sb.append(texts[i])
     }
     return sb.toString()
+}
+
+
+// ---------------------------------------------------------------- Recognition quality helpers
+
+internal fun hasHangul(s: String) = s.any { it in '가'..'힣' || it in 'ㄱ'..'ㅣ' }
+
+private fun visibleLength(s: String) = s.count { !it.isWhitespace() }
+
+/**
+ * How good a recognition pass looks: characters read, weighted by confidence. Tiny fragments
+ * (one or two characters) count little, since they are usually noise such as screen moiré.
+ */
+fun textScore(pieces: List<OcrPiece>): Float = pieces.sumOf { p ->
+    val n = visibleLength(p.text)
+    val conf = if (p.box.score > 0f) p.box.score else 0.8f
+    (n * conf * if (n <= 2) 0.3f else 1f).toDouble()
+}.toFloat()
+
+/** True when a pass found nothing, mostly fragments, or low-confidence lines: worth trying a variant. */
+fun looksPoor(pieces: List<OcrPiece>): Boolean {
+    if (pieces.isEmpty()) return true
+    val fragments = pieces.count { visibleLength(it.text) <= 2 }
+    if (fragments >= 3 && fragments > 0.35f * pieces.size) return true
+    val scored = pieces.filter { it.box.score > 0f }
+    return scored.size >= 3 && scored.map { it.box.score }.average() < 0.6
+}
+
+/** Many lines that are mostly fragments: typical of moiré stripes on a photographed screen. */
+fun looksFragmented(pieces: List<OcrPiece>): Boolean {
+    val fragments = pieces.count { visibleLength(it.text) <= 2 }
+    return fragments >= 4 && fragments > 0.35f * pieces.size
+}
+
+private fun TextBox.bounds(): FloatArray =
+    floatArrayOf(corners.minOf { it.x }, corners.minOf { it.y }, corners.maxOf { it.x }, corners.maxOf { it.y })
+
+internal fun iou(a: TextBox, b: TextBox): Float {
+    val p = a.bounds()
+    val q = b.bounds()
+    val iw = min(p[2], q[2]) - max(p[0], q[0])
+    val ih = min(p[3], q[3]) - max(p[1], q[1])
+    if (iw <= 0f || ih <= 0f) return 0f
+    val inter = iw * ih
+    val union = (p[2] - p[0]) * (p[3] - p[1]) + (q[2] - q[0]) * (q[3] - q[1]) - inter
+    return if (union <= 0f) 0f else inter / union
+}
+
+/**
+ * For lines with no Hangul (URLs, emails, codes, English), the Latin-only engine is often more
+ * accurate. Each such Korean-engine line takes the overlapping Latin line's text when it is at
+ * least as confident.
+ */
+fun mergeLatinLines(korean: List<OcrPiece>, latin: List<OcrPiece>): List<OcrPiece> = korean.map { k ->
+    if (hasHangul(k.text)) return@map k
+    val best = latin.maxByOrNull { iou(k.box, it.box) } ?: return@map k
+    if (iou(k.box, best.box) < 0.5f || best.text.isBlank() || hasHangul(best.text)) return@map k
+    if (best.box.score + 0.02f >= k.box.score) OcrPiece(k.box.copy(score = max(k.box.score, best.box.score)), best.text) else k
+}
+
+private val numberishToken = Regex("""[0-9A-Za-z|][0-9A-Za-z|,.\-:/]*[0-9A-Za-z|]""")
+private val numberShape = Regex("""[0-9]+(?:[,.\-:/][0-9]+)*""")
+
+private fun toDigitLookalike(c: Char): Char = when (c) {
+    'O', 'o', 'D' -> '0'
+    'I', 'l', '|' -> '1'
+    'S', 's' -> '5'
+    'B' -> '8'
+    'Z' -> '2'
+    else -> c
+}
+
+/**
+ * Fixes letters that OCR often reads in place of digits, only inside tokens that are clearly numbers
+ * (phone numbers, amounts, accounts, dates): O/o/D->0, I/l/|->1, S/s->5, B->8, Z->2.
+ * A token qualifies when, after the swap, it is digits (optionally grouped by , . - : /), and it
+ * already had real digits: at least two, and either a separator or at most a quarter letters.
+ */
+fun fixDigits(text: String): String = numberishToken.replace(text) { m ->
+    val t = m.value
+    val swapped = t.map(::toDigitLookalike).joinToString("")
+    if (swapped == t || !numberShape.matches(swapped)) return@replace t
+    val digits = t.count { it.isDigit() }
+    val letters = t.count { !it.isDigit() && it.isLetterOrDigit() || it == '|' }
+    val hasSeparator = t.any { it in ",.-:/" }
+    val alnum = digits + letters
+    val ok = digits >= 2 && (hasSeparator || (alnum >= 4 && letters * 4 <= alnum))
+    if (ok) swapped else t
+}
+
+/** Median line height of a pass, in that pass's pixels (0 when nothing was read). */
+fun medianLineHeight(pieces: List<OcrPiece>): Float = median(pieces.map { it.box.height })
+
+/** Scales every box by [f] (to map a pass on a resized image back to the original). */
+fun List<OcrPiece>.scaled(f: Float): List<OcrPiece> = if (f == 1f) this else map { p ->
+    OcrPiece(TextBox(p.box.corners.map { Pt(it.x * f, it.y * f) }, p.box.score), p.text)
 }

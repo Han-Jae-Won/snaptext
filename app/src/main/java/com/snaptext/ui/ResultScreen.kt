@@ -284,6 +284,22 @@ fun ResultScreen(
         }
 
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+            if (r.blurry) {
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = 4.dp)
+                        .background(MaterialTheme.colorScheme.errorContainer, androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                        .padding(start = 12.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "사진이 흔들렸어요. 다시 찍으면 더 정확해요.",
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        fontSize = 13.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = onRetake) { Text("다시 찍기") }
+                }
+            }
             // Only the paragraph toggle stays visible; everything else lives in the "⋯" menu.
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (pieces.isNotEmpty()) {

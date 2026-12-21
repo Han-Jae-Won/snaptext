@@ -29,6 +29,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -116,6 +118,12 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
 
     private var foreground: Job? = null
 
+    /** Asks the camera to take an automatic shot again (the last one was blurry). */
+    private val _retake = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val retake: SharedFlow<Unit> = _retake
+    private var autoRetried = false
+    private class RetakeSignal : Exception()
+
     /** In quick or batch modes OCR runs in the background, so the camera stays free for the next shot. */
     private val runsInBackground get() = _batchMode.value || settings.value.output != OutputMode.RESULT
 
@@ -140,12 +148,12 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         if (!runsInBackground) _state.value = OcrUiState.Processing()
     }
 
-    fun process(bitmap: Bitmap, fromCamera: Boolean = true) {
+    fun process(bitmap: Bitmap, fromCamera: Boolean = true, auto: Boolean = false) {
         if (_batchMode.value) {
             _pending.update { it + 1 }
             viewModelScope.launch {
                 try {
-                    val done = recognize(bitmap, waitForSave = true)
+                    val done = recognize(bitmap, waitForSave = true, auto = auto)
                     val text = done.result.text
                     if (text.isBlank()) {
                         toast("인식된 텍스트가 없습니다.")
@@ -154,8 +162,10 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
                         val page = PdfSourcePage(text = text, photoFile = photoFile)
                         var count = 0
                         _batchPages.update { list -> (list + page).also { count = it.size } }
-                        toast("${count}번째 페이지 추가됨")
+                        toast("${count}번째 페이지 추가됨" + if (done.result.blurry) " · 사진이 흐릿해요" else "")
                     }
+                } catch (e: RetakeSignal) {
+                    _retake.tryEmit(Unit)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
@@ -189,11 +199,13 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
             _pending.update { it + 1 }
             viewModelScope.launch {
                 try {
-                    val done = recognize(bitmap)
+                    val done = recognize(bitmap, auto = auto)
                     runCatching { deliverQuick(done) }.onFailure {
                         Log.e(TAG, "deliver failed", it)
                         toast("복사/보내기 실패: ${it.javaClass.simpleName} ${it.message.orEmpty()}")
                     }
+                } catch (e: RetakeSignal) {
+                    _retake.tryEmit(Unit)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
@@ -209,7 +221,10 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         foreground?.cancel()
         foreground = viewModelScope.launch {
             _state.value = try {
-                recognize(bitmap)
+                recognize(bitmap, auto = auto)
+            } catch (e: RetakeSignal) {
+                _retake.tryEmit(Unit)
+                OcrUiState.Idle
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -279,9 +294,15 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
      * Runs OCR and saves the shot to history. The result is returned as soon as the text is read;
      * the photo is written in the background unless [waitForSave] (batch pages need the file for the PDF).
      */
-    private suspend fun recognize(bitmap: Bitmap, waitForSave: Boolean = false): OcrUiState.Done {
+    private suspend fun recognize(bitmap: Bitmap, waitForSave: Boolean = false, auto: Boolean = false): OcrUiState.Done {
         val s = settings.value
         val result = MlKitOcr.recognize(bitmap, s.language, s.mergeParagraphs)
+        // Auto capture: a shaken shot is quietly thrown away and taken again (once).
+        if (auto && result.blurry && !autoRetried) {
+            autoRetried = true
+            throw RetakeSignal()
+        }
+        autoRetried = false
         Log.i(TAG, "OCR ${result.elapsedMs}ms boxes=${result.boxCount} size=${result.imageWidth}x${result.imageHeight}\n${result.text}")
         if (result.text.isBlank()) return OcrUiState.Done(result, bitmap, null, s.language)
         if (s.pcServer) PcInbox.push(result.text)
@@ -304,7 +325,9 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         }
         when (s.output) {
             OutputMode.APP -> ShareHelper.shareOrCopy(app, text, s.targetPackage)
-            else -> ShareHelper.copyToClipboard(app, text, "복사됨 · ${text.length}자")
+            else -> ShareHelper.copyToClipboard(
+                app, text, "복사됨 · ${text.length}자" + if (done.result.blurry) " · 사진이 흐릿해요" else "",
+            )
         }
     }
 
@@ -369,6 +392,6 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
 
     private companion object {
         const val TAG = "SnapText"
-        const val MAX_IMPORT_SIDE = 3000
+        const val MAX_IMPORT_SIDE = 4096
     }
 }

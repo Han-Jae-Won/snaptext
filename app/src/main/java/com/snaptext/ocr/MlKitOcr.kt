@@ -6,6 +6,7 @@ import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -39,19 +40,66 @@ object MlKitOcr {
     private val latin by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
     private val barcodes by lazy { BarcodeScanning.getClient() }
 
+    /**
+     * Reads [src] with a few safety nets, all on the phone:
+     * small text is re-read at full resolution; a poor pass is retried on a contrast-enhanced copy
+     * (dark or washed-out pages) or a half-size copy (moiré on photographed screens); lines without
+     * Hangul are compared with the Latin-only engine; low-confidence lines are cropped, enlarged
+     * and read again; digit look-alikes inside numbers are fixed. Boxes come back in [src] pixels.
+     */
     suspend fun recognize(src: Bitmap, lang: OcrLanguage, mergeParagraphs: Boolean = true): OcrResult {
         val t0 = SystemClock.elapsedRealtime()
         val client = if (lang == OcrLanguage.ENGLISH) latin else korean
-        val text = suspendCancellableCoroutine { cont ->
-            client.process(InputImage.fromBitmap(src, 0))
-                .addOnSuccessListener { cont.resume(it) }
-                .addOnFailureListener { cont.resumeWithException(it) }
+        val stats = ImageQuality.stats(src)
+
+        // 1. Normal pass at a fast size; small text gets a second look at full resolution.
+        var work = ImageQuality.scaledTo(src, BASE_SIDE)
+        var pieces = read(work, client)
+        if (work !== src && pieces.isNotEmpty() && medianLineHeight(pieces) < SMALL_TEXT_PX) {
+            val big = ImageQuality.scaledTo(src, MAX_SIDE)
+            val bigPieces = read(big, client)
+            if (textScore(bigPieces) >= textScore(pieces)) {
+                work.recycle()
+                work = big
+                pieces = bigPieces
+            } else if (big !== src) {
+                big.recycle()
+            }
         }
-        val pieces = text.textBlocks.flatMap { it.lines }.mapNotNull { line ->
-            val pts = line.cornerPoints ?: return@mapNotNull null
-            if (pts.size != 4 || line.text.isBlank()) return@mapNotNull null
-            OcrPiece(TextBox(pts.map { Pt(it.x.toFloat(), it.y.toFloat()) }, line.confidence), line.text)
+
+        // 6 & 7. A poor pass: try an enhanced copy and/or a half-size copy, keep the best.
+        if (looksPoor(pieces)) {
+            if (stats.needsEnhance) {
+                val e = ImageQuality.enhanced(work, stats)
+                val p = read(e, client)
+                e.recycle()
+                if (textScore(p) > textScore(pieces) * 1.05f) pieces = p
+            }
+            if (looksFragmented(pieces) || pieces.isEmpty()) {
+                val half = ImageQuality.scaledBy(work, 0.5f)
+                val p = read(half, client).scaled(2f)
+                half.recycle()
+                if (textScore(p) > textScore(pieces) * 1.05f) pieces = p
+            }
         }
+
+        // 3. Lines without Hangul: compare with the Latin-only engine.
+        if (lang == OcrLanguage.KOREAN && pieces.any { !hasHangul(it.text) }) {
+            pieces = mergeLatinLines(pieces, read(work, latin))
+        }
+
+        // 2. Low-confidence lines: crop, enlarge, read again.
+        pieces = retryWeakLines(work, pieces, client)
+
+        // 4. Digit look-alikes inside numbers.
+        pieces = pieces.map { OcrPiece(it.box, fixDigits(it.text)) }
+
+        val back = src.width.toFloat() / work.width
+        pieces = pieces.scaled(back)
+        if (work !== src) work.recycle()
+
+        val blurry = stats.blurVariance < ImageQuality.BLURRY_VARIANCE ||
+            (stats.blurVariance < ImageQuality.SOFT_VARIANCE && looksPoor(pieces))
         val ms = SystemClock.elapsedRealtime() - t0
         return OcrResult(
             text = joinLines(pieces.map { it.box to it.text }, mergeParagraphs = mergeParagraphs).trim(),
@@ -60,8 +108,60 @@ object MlKitOcr {
             imageWidth = src.width,
             imageHeight = src.height,
             elapsedMs = ms,
+            blurry = blurry,
         )
     }
+
+    private suspend fun read(bitmap: Bitmap, client: TextRecognizer): List<OcrPiece> {
+        val text = suspendCancellableCoroutine { cont ->
+            client.process(InputImage.fromBitmap(bitmap, 0))
+                .addOnSuccessListener { cont.resume(it) }
+                .addOnFailureListener { cont.resumeWithException(it) }
+        }
+        return text.textBlocks.flatMap { it.lines }.mapNotNull { line ->
+            val pts = line.cornerPoints ?: return@mapNotNull null
+            if (pts.size != 4 || line.text.isBlank()) return@mapNotNull null
+            OcrPiece(TextBox(pts.map { Pt(it.x.toFloat(), it.y.toFloat()) }, line.confidence), line.text)
+        }
+    }
+
+    /** Re-reads up to [MAX_RETRIES] low-confidence lines from an enlarged crop; keeps the better text. */
+    private suspend fun retryWeakLines(work: Bitmap, pieces: List<OcrPiece>, client: TextRecognizer): List<OcrPiece> {
+        val weak = pieces.withIndex()
+            .filter { it.value.box.score in 0.01f..WEAK_CONFIDENCE }
+            .sortedBy { it.value.box.score }
+            .take(MAX_RETRIES)
+        if (weak.isEmpty()) return pieces
+        val out = pieces.toMutableList()
+        for ((i, p) in weak) {
+            val b = p.box
+            val h = b.height.coerceAtLeast(4f)
+            val left = (b.minX - 0.6f * h).toInt().coerceIn(0, work.width - 1)
+            val top = (b.minY - 0.4f * h).toInt().coerceIn(0, work.height - 1)
+            val right = (b.maxX + 0.6f * h).toInt().coerceIn(left + 1, work.width)
+            val bottom = (b.maxY + 0.4f * h).toInt().coerceIn(top + 1, work.height)
+            val crop = runCatching { Bitmap.createBitmap(work, left, top, right - left, bottom - top) }.getOrNull() ?: continue
+            val f = (RETRY_LINE_PX / h).coerceIn(1.5f, 4f)
+            val big = ImageQuality.scaledBy(crop, f)
+            if (big !== crop) crop.recycle()
+            val again = runCatching { read(big, client) }.getOrDefault(emptyList())
+            big.recycle()
+            if (again.isEmpty()) continue
+            val text = again.sortedBy { it.box.minX + it.box.centerY * 1000f }.joinToString(" ") { it.text }
+            val scored = again.filter { it.box.score > 0f }
+            val conf = if (scored.isEmpty()) 0f else scored.map { it.box.score }.average().toFloat()
+            if (text.isNotBlank() && conf > b.score + 0.05f) out[i] = OcrPiece(b.copy(score = conf), text)
+        }
+        return out
+    }
+
+    private const val BASE_SIDE = 2560
+    private const val MAX_SIDE = 4096
+    /** Median line height (px at BASE_SIDE) below which the text counts as small. */
+    private const val SMALL_TEXT_PX = 24f
+    private const val WEAK_CONFIDENCE = 0.6f
+    private const val MAX_RETRIES = 8
+    private const val RETRY_LINE_PX = 64f
 
     /** Fast non-blocking box detection for CameraX ImageAnalysis live preview. */
     fun detectLiveAsync(

@@ -1,6 +1,7 @@
 package com.snaptext.ocr
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class JoinLinesTest {
@@ -126,6 +127,41 @@ class JoinLinesTest {
             box(600f, 26f, 80f) to "4,500",
         )
         assertEquals("아메리카노 ICE\t4,500\n합계\t4,500", joinLinesAsTable(items))
+    }
+
+    private fun piece(x: Float, y: Float, text: String, score: Float, w: Float = 200f) =
+        OcrPiece(TextBox(listOf(Pt(x, y), Pt(x + w, y), Pt(x + w, y + 20), Pt(x, y + 20)), score), text)
+
+    @Test
+    fun fixesDigitLookalikesOnlyInNumbers() {
+        assertEquals("010-1234-5678", fixDigits("O1O-1234-5678"))
+        assertEquals("합계 13,000원", fixDigits("합계 13,OOO원"))
+        assertEquals("110-123-456789", fixDigits("11O-123-456789"))
+        assertEquals("2026.12.21", fixDigits("2O26.12.21"))
+        // Words and short codes stay as they are.
+        assertEquals("Hello World", fixDigits("Hello World"))
+        assertEquals("Galaxy S10 OLED", fixDigits("Galaxy S10 OLED"))
+        assertEquals("ABC123", fixDigits("ABC123"))
+        assertEquals("10cm", fixDigits("10cm"))
+    }
+
+    @Test
+    fun prefersLatinEngineForLinesWithoutHangul() {
+        val kor = listOf(piece(0f, 0f, "안녕하세요", 0.9f), piece(0f, 40f, "WWW.SNAPTEXT.C0M", 0.7f))
+        val lat = listOf(piece(2f, 1f, "Aniyeong", 0.5f), piece(1f, 41f, "www.snaptext.com", 0.8f))
+        val merged = mergeLatinLines(kor, lat)
+        assertEquals("안녕하세요", merged[0].text)
+        assertEquals("www.snaptext.com", merged[1].text)
+    }
+
+    @Test
+    fun scoresFragmentsLow() {
+        val clean = listOf(piece(0f, 0f, "영수증 합계 13,000원", 0.9f))
+        val noisy = listOf("ㅁ", "ㅣ", "o", "=", "ㅡ").mapIndexed { i, t -> piece(0f, i * 30f, t, 0.4f) }
+        assertTrue(textScore(clean) > textScore(noisy))
+        assertTrue(looksPoor(noisy))
+        assertTrue(looksFragmented(noisy))
+        assertTrue(!looksPoor(clean))
     }
 
     @Test
