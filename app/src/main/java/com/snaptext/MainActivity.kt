@@ -6,13 +6,19 @@ import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.snaptext.ui.CameraScreen
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -44,6 +50,11 @@ private val Brand = Color(0xFF2F6BFF)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) handleIntent(intent)
         removeOldTypoFixModel()
@@ -55,7 +66,15 @@ class MainActivity : ComponentActivity() {
                 ThemeMode.LIGHT -> false
                 ThemeMode.DARK -> true
             }
-            MaterialTheme(colorScheme = if (dark) darkColorScheme(primary = Color(0xFF8AB0FF)) else lightColorScheme(primary = Brand)) {
+            val context = LocalContext.current
+            // Android 12+: follow the wallpaper colours (Material You); older phones keep the brand blue.
+            val colors = when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+                    if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+                dark -> darkColorScheme(primary = Color(0xFF8AB0FF))
+                else -> lightColorScheme(primary = Brand)
+            }
+            MaterialTheme(colorScheme = colors) {
                 CameraScreen()
             }
         }
@@ -69,12 +88,16 @@ class MainActivity : ComponentActivity() {
     private fun handleIntent(intent: Intent?) {
         when (intent?.action) {
             Intent.ACTION_SEND -> {
-                val uri = if (Build.VERSION.SDK_INT >= 33) {
+                val uri: Uri? = if (Build.VERSION.SDK_INT >= 33) {
                     intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
                 } else {
                     @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_STREAM)
                 }
-                if (uri != null) IncomingImage.uri.value = uri
+                // Only content:// from another app's provider; a file:// path or our own provider could
+                // make this app open its own private files on another app's behalf.
+                if (uri != null && uri.scheme == "content" && uri.authority != "$packageName.fileprovider") {
+                    IncomingImage.uri.value = uri
+                }
             }
             LaunchAction.ACTION_SCAN,
             LaunchAction.ACTION_QUICK_COPY,

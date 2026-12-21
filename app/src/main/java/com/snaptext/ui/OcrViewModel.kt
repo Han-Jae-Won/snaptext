@@ -12,6 +12,10 @@ import androidx.lifecycle.viewModelScope
 import com.snaptext.HistoryItem
 import com.snaptext.HistoryStore
 import com.snaptext.OutputMode
+import com.snaptext.PcCode
+import com.snaptext.PcMethod
+import com.snaptext.PcSend
+import com.snaptext.PcServer
 import com.snaptext.PdfSourcePage
 import com.snaptext.ocr.MlKitOcr
 import com.snaptext.Settings
@@ -24,14 +28,20 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.withContext
 import kotlin.math.max
 
 sealed interface OcrUiState {
     data object Idle : OcrUiState
-    data object Processing : OcrUiState
+    /** Reading text. [photo] is the frozen shot shown under the scan effect ([fill]: crop like the camera preview). */
+    data class Processing(val photo: Bitmap? = null, val fill: Boolean = true) : OcrUiState
     data class Done(
         val result: OcrResult,
         val photo: Bitmap,
@@ -54,6 +64,8 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private val history = HistoryStore(app)
+    /** History writes run one at a time in order, so an edit never lands before its photo is saved. */
+    private val historyIo = Dispatchers.IO.limitedParallelism(1)
     private val _historyItems = MutableStateFlow<List<HistoryItem>>(emptyList())
     val historyItems: StateFlow<List<HistoryItem>> = _historyItems
 
@@ -62,6 +74,39 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         refreshHistory()
+        PcCode.load(app)
+        // The server stops itself after a while without use; the setting follows so the screen agrees.
+        PcServer.onIdleStop = { updateSettings { it.copy(pcServer = false) } }
+        // Keep the PC page server in step with the setting.
+        viewModelScope.launch {
+            settings.collect { if (it.pcServer) PcServer.start() else PcServer.stop() }
+        }
+    }
+
+    /** The result screen's "PC로" button: sends by the method picked in settings. */
+    fun sendToPc(text: String) {
+        if (text.isBlank()) return
+        val app = getApplication<Application>()
+        val s = settings.value
+        when (s.pcMethod) {
+            PcMethod.BROWSER -> {
+                if (!s.pcServer) updateSettings { it.copy(pcServer = true) }
+                PcServer.start()
+                PcServer.send(text)
+                val address = PcServer.address(app)
+                when {
+                    PcServer.pcConnected -> toast("PC로 보냈어요.")
+                    address != null -> toast("PC 브라우저에서 $address 를 열고, 설정 화면의 코드를 넣으면 보여요.")
+                    else -> toast("Wi-Fi에 연결해야 PC로 보낼 수 있어요.")
+                }
+            }
+            PcMethod.EMAIL -> {
+                if (s.myEmail.isBlank()) toast("설정에서 내 메일 주소를 넣어 두면 받는 사람이 자동으로 채워져요.")
+                PcSend.email(app, text, s.myEmail)
+            }
+            PcMethod.FILE -> runCatching { PcSend.textFile(app, text) }
+                .onFailure { toast("파일을 만들지 못했어요: ${it.message ?: it.javaClass.simpleName}") }
+        }
     }
 
     /** Shots still being read in the background ("바로 복사" / "앱으로 보내기" / "연속 촬영" modes). */
@@ -76,6 +121,15 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
     val batchPages: StateFlow<List<PdfSourcePage>> = _batchPages
 
     private var foreground: Job? = null
+
+    /** Asks the camera to take an automatic shot again (the last one was blurry). */
+    private val _retake = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val retake: SharedFlow<Unit> = _retake
+    private val autoRetried = AtomicBoolean(false)
+    private class RetakeSignal : Exception()
+
+    /** At most two photos are read at once; each one holds large copies of the photo while it is read. */
+    private val ocrSlots = Semaphore(MAX_PARALLEL_OCR)
 
     /** In quick or batch modes OCR runs in the background, so the camera stays free for the next shot. */
     private val runsInBackground get() = _batchMode.value || settings.value.output != OutputMode.RESULT
@@ -98,15 +152,20 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun onCaptureStarted() {
-        if (!runsInBackground) _state.value = OcrUiState.Processing
+        if (!runsInBackground) _state.value = OcrUiState.Processing()
     }
 
-    fun process(bitmap: Bitmap) {
+    fun process(bitmap: Bitmap, fromCamera: Boolean = true, auto: Boolean = false) {
+        // Background modes don't block the shutter, so cap the queue: full-size photos can run the phone out of memory.
+        if (runsInBackground && _pending.value >= MAX_PENDING) {
+            toast("앞의 사진을 읽는 중이에요. 잠시 뒤에 찍어 주세요.")
+            return
+        }
         if (_batchMode.value) {
             _pending.update { it + 1 }
             viewModelScope.launch {
                 try {
-                    val done = recognize(bitmap)
+                    val done = recognize(bitmap, waitForSave = true, auto = auto)
                     val text = done.result.text
                     if (text.isBlank()) {
                         toast("인식된 텍스트가 없습니다.")
@@ -115,8 +174,10 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
                         val page = PdfSourcePage(text = text, photoFile = photoFile)
                         var count = 0
                         _batchPages.update { list -> (list + page).also { count = it.size } }
-                        toast("${count}번째 페이지 추가됨")
+                        toast("${count}번째 페이지 추가됨" + if (done.result.blurry) " · 사진이 흐릿해요" else "")
                     }
+                } catch (e: RetakeSignal) {
+                    _retake.tryEmit(Unit)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
@@ -150,11 +211,13 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
             _pending.update { it + 1 }
             viewModelScope.launch {
                 try {
-                    val done = recognize(bitmap)
+                    val done = recognize(bitmap, auto = auto)
                     runCatching { deliverQuick(done) }.onFailure {
                         Log.e(TAG, "deliver failed", it)
                         toast("복사/보내기 실패: ${it.javaClass.simpleName} ${it.message.orEmpty()}")
                     }
+                } catch (e: RetakeSignal) {
+                    _retake.tryEmit(Unit)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
@@ -166,11 +229,14 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
             }
             return
         }
-        _state.value = OcrUiState.Processing
+        _state.value = OcrUiState.Processing(bitmap, fill = fromCamera)
         foreground?.cancel()
         foreground = viewModelScope.launch {
             _state.value = try {
-                recognize(bitmap)
+                recognize(bitmap, auto = auto)
+            } catch (e: RetakeSignal) {
+                _retake.tryEmit(Unit)
+                OcrUiState.Idle
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -190,7 +256,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val result = MlKitOcr.recognize(current.photo, lang, settings.value.mergeParagraphs)
                 if (current.historyId != null && result.text.isNotBlank()) {
-                    withContext(Dispatchers.IO) { history.updateText(current.historyId, result.text) }
+                    withContext(historyIo) { history.updateText(current.historyId, result.text) }
                     refreshHistory()
                 }
                 _state.value = current.copy(result = result, language = lang, reRecognizing = false)
@@ -206,7 +272,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Opens a saved history photo in ResultScreen with fresh OCR boxes for box selection or re-recognition. */
     fun openHistoryInResult(item: HistoryItem) {
-        _state.value = OcrUiState.Processing
+        _state.value = OcrUiState.Processing()
         foreground?.cancel()
         foreground = viewModelScope.launch {
             _state.value = try {
@@ -236,14 +302,25 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = OcrUiState.Idle
     }
 
-    private suspend fun recognize(bitmap: Bitmap): OcrUiState.Done {
+    /**
+     * Runs OCR and saves the shot to history. The result is returned as soon as the text is read;
+     * the photo is written in the background unless [waitForSave] (batch pages need the file for the PDF).
+     */
+    private suspend fun recognize(bitmap: Bitmap, waitForSave: Boolean = false, auto: Boolean = false): OcrUiState.Done {
         val s = settings.value
-        val result = MlKitOcr.recognize(bitmap, s.language, s.mergeParagraphs)
-        Log.i(TAG, "OCR ${result.elapsedMs}ms boxes=${result.boxCount} size=${result.imageWidth}x${result.imageHeight}\n${result.text}")
-        val id = if (result.text.isNotBlank()) {
-            withContext(Dispatchers.IO) { runCatching { history.save(bitmap, result.text) }.getOrNull() }
-        } else null
-        refreshHistory()
+        val result = ocrSlots.withPermit { MlKitOcr.recognize(bitmap, s.language, s.mergeParagraphs) }
+        // Auto capture: a shaken shot is quietly thrown away and taken again (once).
+        if (auto && result.blurry && autoRetried.compareAndSet(false, true)) throw RetakeSignal()
+        autoRetried.set(false)
+        // Only numbers in the log: the text itself can hold account or ID numbers.
+        Log.i(TAG, "OCR ${result.elapsedMs}ms boxes=${result.boxCount} size=${result.imageWidth}x${result.imageHeight} chars=${result.text.length}")
+        if (result.text.isBlank()) return OcrUiState.Done(result, bitmap, null, s.language)
+        val id = history.newId()
+        val save = viewModelScope.launch(historyIo) {
+            runCatching { history.save(id, bitmap, result.text) }.onFailure { Log.e(TAG, "History save failed", it) }
+            _historyItems.value = history.list()
+        }
+        if (waitForSave) save.join()
         return OcrUiState.Done(result, bitmap, id, s.language)
     }
 
@@ -257,7 +334,9 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         }
         when (s.output) {
             OutputMode.APP -> ShareHelper.shareOrCopy(app, text, s.targetPackage)
-            else -> ShareHelper.copyToClipboard(app, text, "복사됨 · ${text.length}자")
+            else -> ShareHelper.copyToClipboard(
+                app, text, "복사됨 · ${text.length}자" + if (done.result.blurry) " · 사진이 흐릿해요" else "",
+            )
         }
     }
 
@@ -269,7 +348,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         onCaptureStarted()
         viewModelScope.launch {
             val bitmap = withContext(Dispatchers.IO) { runCatching { decode(uri) }.getOrNull() }
-            if (bitmap == null) _state.value = OcrUiState.Error("이미지를 열 수 없어요.") else process(bitmap)
+            if (bitmap == null) _state.value = OcrUiState.Error("이미지를 열 수 없어요.") else process(bitmap, fromCamera = false)
         }
     }
 
@@ -297,15 +376,15 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
 
     fun updateHistoryText(id: Long?, text: String) {
         if (id == null) return
-        viewModelScope.launch(Dispatchers.IO) { history.updateText(id, text); refreshHistory() }
+        viewModelScope.launch(historyIo) { history.updateText(id, text); refreshHistory() }
     }
 
     fun deleteHistory(id: Long) {
-        viewModelScope.launch(Dispatchers.IO) { history.delete(id); refreshHistory() }
+        viewModelScope.launch(historyIo) { history.delete(id); refreshHistory() }
     }
 
     fun togglePinHistory(id: Long) {
-        viewModelScope.launch(Dispatchers.IO) { history.togglePin(id); refreshHistory() }
+        viewModelScope.launch(historyIo) { history.togglePin(id); refreshHistory() }
     }
 
     private fun refreshHistory() {
@@ -322,6 +401,9 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
 
     private companion object {
         const val TAG = "SnapText"
-        const val MAX_IMPORT_SIDE = 3000
+        const val MAX_PARALLEL_OCR = 2
+        /** Shots waiting or being read in the background before the shutter says to wait. */
+        const val MAX_PENDING = 3
+        const val MAX_IMPORT_SIDE = 4096
     }
 }

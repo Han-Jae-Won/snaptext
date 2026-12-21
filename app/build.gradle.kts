@@ -59,6 +59,7 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.core:core-splashscreen:1.0.1")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
@@ -73,6 +74,13 @@ dependencies {
     // Google ML Kit text recognition, bundled models (works offline, no Play Services download).
     implementation("com.google.mlkit:text-recognition-korean:16.0.1")
     implementation("com.google.mlkit:text-recognition:16.0.1")
+    // Offline translation (language packs download on first use) and language detection.
+    implementation("com.google.mlkit:translate:17.0.3")
+    implementation("com.google.mlkit:language-id:17.0.6")
+    // QR codes and barcodes in the live camera view (bundled model).
+    implementation("com.google.mlkit:barcode-scanning:17.3.0")
+    // "명사만 뽑기": on-device Korean morphological analysis.
+    implementation("com.github.shin285:KOMORAN:3.3.9")
 
     testImplementation("junit:junit:4.13.2")
 }

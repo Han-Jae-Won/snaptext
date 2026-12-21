@@ -12,6 +12,11 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.Event
+import androidx.compose.material.icons.filled.LocalShipping
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -22,6 +27,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.snaptext.SmartActionType
 import com.snaptext.SmartActions
+import com.snaptext.execute
 
 @Composable
 fun SmartActionChips(text: String, modifier: Modifier = Modifier) {
@@ -42,6 +48,11 @@ fun SmartActionChips(text: String, modifier: Modifier = Modifier) {
                 SmartActionType.EMAIL -> Icons.Filled.Email
                 SmartActionType.PHONE -> Icons.Filled.Phone
                 SmartActionType.ACCOUNT -> Icons.Filled.ContentCopy
+                SmartActionType.CONTACT -> Icons.Filled.PersonAdd
+                SmartActionType.EVENT -> Icons.Filled.Event
+                SmartActionType.ADDRESS -> Icons.Filled.Place
+                SmartActionType.PARCEL -> Icons.Filled.LocalShipping
+                SmartActionType.WIFI -> Icons.Filled.Wifi
             }
             AssistChip(
                 onClick = { SmartActions.execute(context, action) },

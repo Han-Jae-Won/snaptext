@@ -1,6 +1,7 @@
 package com.snaptext.ocr
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class JoinLinesTest {
@@ -47,6 +48,134 @@ class JoinLinesTest {
             box(0f, 50f, 200f) to "둘째 문단 첫 줄",
         )
         assertEquals("첫 문단 마지막 줄\n둘째 문단 첫 줄", joinLines(items, mergeParagraphs = true))
+    }
+
+    @Test
+    fun readsTwoColumnPageColumnByColumn() {
+        // Rows of both columns sit at the same heights, as in a typeset two-column page.
+        val items = listOf(
+            box(0f, 0f, 400f) to "왼쪽 첫 줄",
+            box(460f, 0f, 400f) to "오른쪽 첫 줄",
+            box(0f, 26f, 400f) to "왼쪽 둘째 줄",
+            box(460f, 26f, 400f) to "오른쪽 둘째 줄",
+            box(0f, 52f, 400f) to "왼쪽 셋째 줄",
+            box(460f, 52f, 400f) to "오른쪽 셋째 줄",
+        )
+        assertEquals(
+            "왼쪽 첫 줄\n왼쪽 둘째 줄\n왼쪽 셋째 줄\n오른쪽 첫 줄\n오른쪽 둘째 줄\n오른쪽 셋째 줄",
+            joinLines(items),
+        )
+    }
+
+    @Test
+    fun readsTitleBeforeColumns() {
+        val items = listOf(
+            box(0f, 0f, 860f) to "제목",
+            box(0f, 50f, 400f) to "왼쪽 1",
+            box(460f, 62f, 400f) to "오른쪽 1",
+            box(0f, 76f, 400f) to "왼쪽 2",
+            box(460f, 88f, 400f) to "오른쪽 2",
+        )
+        assertEquals("제목\n왼쪽 1\n왼쪽 2\n오른쪽 1\n오른쪽 2", joinLines(items))
+    }
+
+    @Test
+    fun keepsReceiptRowsTogether() {
+        val items = listOf(
+            box(0f, 0f, 300f) to "아메리카노",
+            box(600f, 0f, 80f) to "4,500",
+            box(0f, 26f, 300f) to "카페라떼",
+            box(600f, 26f, 80f) to "5,000",
+            box(0f, 52f, 300f) to "합계",
+            box(600f, 52f, 80f) to "9,500",
+        )
+        assertEquals("아메리카노 4,500\n카페라떼 5,000\n합계 9,500", joinLines(items))
+    }
+
+    private fun rotated(b: TextBox, deg: Double): TextBox {
+        val a = Math.toRadians(deg)
+        val c = Math.cos(a).toFloat()
+        val s = Math.sin(a).toFloat()
+        return TextBox(b.corners.map { Pt(it.x * c - it.y * s, it.x * s + it.y * c) }, b.score)
+    }
+
+    @Test
+    fun keepsRowsTogetherOnTiltedPhoto() {
+        // A receipt photographed at 8 degrees: the price sits ~80px lower than its item name.
+        val items = listOf(
+            box(0f, 0f, 300f) to "아메리카노",
+            box(600f, 0f, 80f) to "4,500",
+            box(0f, 30f, 300f) to "카페라떼",
+            box(600f, 30f, 80f) to "5,000",
+        ).map { (b, t) -> rotated(b, 8.0) to t }
+        assertEquals("아메리카노 4,500\n카페라떼 5,000", joinLines(items))
+    }
+
+    @Test
+    fun doesNotMergeShortListItems() {
+        val items = listOf(box(0f, 0f, 40f) to "사과", box(0f, 26f, 60f) to "바나나")
+        assertEquals("사과\n바나나", joinLines(items, mergeParagraphs = true))
+    }
+
+    @Test
+    fun tableTextSeparatesCellsWithTabs() {
+        val items = listOf(
+            box(0f, 0f, 60f) to "아메리카노",
+            box(64f, 0f, 30f) to "ICE",
+            box(600f, 0f, 80f) to "4,500",
+            box(0f, 26f, 60f) to "합계",
+            box(600f, 26f, 80f) to "4,500",
+        )
+        assertEquals("아메리카노 ICE\t4,500\n합계\t4,500", joinLinesAsTable(items))
+    }
+
+    private fun piece(x: Float, y: Float, text: String, score: Float, w: Float = 200f) =
+        OcrPiece(TextBox(listOf(Pt(x, y), Pt(x + w, y), Pt(x + w, y + 20), Pt(x, y + 20)), score), text)
+
+    @Test
+    fun fixesDigitLookalikesOnlyInNumbers() {
+        assertEquals("010-1234-5678", fixDigits("O1O-1234-5678"))
+        assertEquals("합계 13,000원", fixDigits("합계 13,OOO원"))
+        assertEquals("110-123-456789", fixDigits("11O-123-456789"))
+        assertEquals("2026.12.21", fixDigits("2O26.12.21"))
+        // Words and short codes stay as they are.
+        assertEquals("Hello World", fixDigits("Hello World"))
+        assertEquals("Galaxy S10 OLED", fixDigits("Galaxy S10 OLED"))
+        assertEquals("ABC123", fixDigits("ABC123"))
+        assertEquals("10cm", fixDigits("10cm"))
+    }
+
+    @Test
+    fun leavesProductNamesAndCodesAlone() {
+        // Letter groups next to a number are part of a name or code, not misread digits.
+        assertEquals("ISO-9001", fixDigits("ISO-9001"))
+        assertEquals("B-52", fixDigits("B-52"))
+        assertEquals("Model S-10", fixDigits("Model S-10"))
+        assertEquals("IS-95", fixDigits("IS-95"))
+        assertEquals("DB2-10", fixDigits("DB2-10"))
+        assertEquals("IO-1234", fixDigits("IO-1234"))
+        // A lookalike that sits between digits is still fixed.
+        assertEquals("1123-4567", fixDigits("1l23-4567"))
+        assertEquals("010-1234-5678", fixDigits("O1O-1234-5678"))
+    }
+
+    @Test
+    fun prefersLatinEngineForLinesWithoutHangul() {
+        val kor = listOf(piece(0f, 0f, "안녕하세요", 0.9f), piece(0f, 40f, "WWW.SNAPTEXT.C0M", 0.7f))
+        val lat = listOf(piece(2f, 1f, "Aniyeong", 0.5f), piece(1f, 41f, "www.snaptext.com", 0.8f))
+        val merged = mergeLatinLines(kor, lat)
+        assertEquals("안녕하세요", merged[0].text)
+        assertEquals("www.snaptext.com", merged[1].text)
+    }
+
+    @Test
+    fun scoresFragmentsLow() {
+        val clean = listOf(piece(0f, 0f, "영수증 합계 13,000원", 0.9f))
+        val noisy = listOf("ㅁ", "ㅣ", "o", "=", "ㅡ").mapIndexed { i, t -> piece(0f, i * 30f, t, 0.4f) }
+        assertTrue(textScore(clean) > textScore(noisy))
+        assertTrue(looksPoor(noisy))
+        assertTrue(looksFragmented(noisy))
+        assertTrue(!looksPoor(clean))
     }
 
     @Test

@@ -29,7 +29,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.Crop
+import androidx.compose.material.icons.filled.Sell
+import androidx.compose.material.icons.filled.GTranslate
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SelectAll
@@ -39,6 +47,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -79,6 +89,7 @@ import com.snaptext.ShareHelper
 import com.snaptext.ocr.OcrLanguage
 import com.snaptext.ocr.Pt
 import com.snaptext.ocr.joinLines
+import com.snaptext.ocr.joinLinesAsTable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -97,6 +108,8 @@ fun ResultScreen(
     onRetake: () -> Unit,
     onReRecognize: (OcrLanguage) -> Unit,
     onTextUsed: (String) -> Unit,
+    onSendToPc: (String) -> Unit = {},
+    returnAfterSend: Boolean = false,
 ) {
     val context = LocalContext.current
     val r = s.result
@@ -104,12 +117,19 @@ fun ResultScreen(
     var mergeParagraphs by remember(r) { mutableStateOf(initialMergeParagraphs) }
     var selected by remember(r) { mutableStateOf(pieces.indices.toSet()) }
     var text by remember(r) { mutableStateOf(r.text) }
-    var dragStart by remember { mutableStateOf<Offset?>(null) }
-    var dragEnd by remember { mutableStateOf<Offset?>(null) }
+    // "부분 선택": an adjustable frame in image pixels; only the lines inside it are kept.
+    var crop by remember(r) { mutableStateOf<Rect?>(null) }
+    var cropHandle by remember { mutableStateOf(CropHandle.NONE) }
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
     var showPdfDialog by remember { mutableStateOf(false) }
     var showSummaryDialog by remember { mutableStateOf(false) }
+    var showMenu by remember { mutableStateOf(false) }
+    var showTranslate by remember { mutableStateOf(false) }
+    var showAmounts by remember { mutableStateOf(false) }
+    var showNouns by remember { mutableStateOf(false) }
+    val speaker = rememberSpeaker()
     val image = remember(s.photo) { s.photo.asImageBitmap() }
+    val accent = MaterialTheme.colorScheme.primary
 
     fun recompute(nextSelected: Set<Int>, nextMerge: Boolean) {
         selected = nextSelected
@@ -138,6 +158,35 @@ fun ResultScreen(
         val c = pieces[i].box.corners
         return toView(Pt(c.sumOf { it.x.toDouble() }.toFloat() / 4, c.sumOf { it.y.toDouble() }.toFloat() / 4))
     }
+    fun toImage(v: Offset) = Offset((v.x - offX) / scale, (v.y - offY) / scale)
+    fun centerInImage(i: Int): Offset {
+        val c = pieces[i].box.corners
+        return Offset(c.sumOf { it.x.toDouble() }.toFloat() / 4, c.sumOf { it.y.toDouble() }.toFloat() / 4)
+    }
+    fun applyCrop(rect: Rect) {
+        crop = rect
+        recompute(pieces.indices.filter { rect.contains(centerInImage(it)) }.toSet(), mergeParagraphs)
+    }
+    fun startCrop() {
+        val w = r.imageWidth.toFloat()
+        val h = r.imageHeight.toFloat()
+        val start = if (pieces.isEmpty()) {
+            Rect(w * 0.2f, h * 0.2f, w * 0.8f, h * 0.8f)
+        } else {
+            val cs = pieces.flatMap { it.box.corners }
+            val pad = min(w, h) * 0.03f
+            Rect(
+                max(0f, cs.minOf { it.x } - pad), max(0f, cs.minOf { it.y } - pad),
+                min(w, cs.maxOf { it.x } + pad), min(h, cs.maxOf { it.y } + pad),
+            )
+        }
+        applyCrop(start)
+    }
+    fun stopCrop() {
+        crop = null
+        recompute(pieces.indices.toSet(), mergeParagraphs)
+    }
+
     fun hit(p: Offset): Int? = pieces.indices.firstOrNull { i ->
         val c = pieces[i].box.corners.map(::toView)
         Rect(c.minOf { it.x }, c.minOf { it.y }, c.maxOf { it.x }, c.maxOf { it.y }).inflate(6f).contains(p)
@@ -146,11 +195,7 @@ fun ResultScreen(
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).statusBarsPadding().navigationBarsPadding()) {
         Box(
             Modifier.fillMaxWidth().weight(1f).background(Color.Black)
-                .onSizeChanged {
-                    viewSize = it
-                    dragStart = null
-                    dragEnd = null
-                }
+                .onSizeChanged { viewSize = it }
                 .pointerInput(r, viewSize) {
                     detectTapGestures { p ->
                         hit(p)?.let { i ->
@@ -159,19 +204,34 @@ fun ResultScreen(
                     }
                 }
                 .pointerInput(r, viewSize) {
+                    // Drag a corner or an edge of the frame to resize it, or the middle to move it.
                     detectDragGestures(
-                        onDragStart = { dragStart = it; dragEnd = it },
-                        onDrag = { change, _ -> dragEnd = change.position },
-                        onDragEnd = {
-                            val a = dragStart; val b = dragEnd
-                            if (a != null && b != null) {
-                                val rect = Rect(min(a.x, b.x), min(a.y, b.y), max(a.x, b.x), max(a.y, b.y))
-                                val inside = pieces.indices.filter { rect.contains(centerOf(it)) }.toSet()
-                                if (inside.isNotEmpty()) recompute(inside, mergeParagraphs)
+                        onDragStart = { p ->
+                            val c = crop
+                            cropHandle = if (c == null) {
+                                CropHandle.NONE
+                            } else {
+                                pickHandle(
+                                    Rect(toView(Pt(c.left, c.top)), toView(Pt(c.right, c.bottom))),
+                                    p,
+                                    28.dp.toPx(),
+                                )
                             }
-                            dragStart = null; dragEnd = null
                         },
-                        onDragCancel = { dragStart = null; dragEnd = null },
+                        onDrag = { change, amount ->
+                            val c = crop
+                            if (c != null && cropHandle != CropHandle.NONE && scale > 0f) {
+                                change.consume()
+                                applyCrop(
+                                    dragCrop(
+                                        c, cropHandle, amount.x / scale, amount.y / scale,
+                                        r.imageWidth.toFloat(), r.imageHeight.toFloat(), 56.dp.toPx() / scale,
+                                    ),
+                                )
+                            }
+                        },
+                        onDragEnd = { cropHandle = CropHandle.NONE },
+                        onDragCancel = { cropHandle = CropHandle.NONE },
                     )
                 },
         ) {
@@ -183,18 +243,39 @@ fun ResultScreen(
                         moveTo(c[0].x, c[0].y); c.drop(1).forEach { lineTo(it.x, it.y) }; close()
                     }
                     if (i in selected) {
-                        drawPath(path, Color(0x403D8BFF))
-                        drawPath(path, Color(0xFF3D8BFF), style = Stroke(1.5.dp.toPx()))
+                        drawPath(path, accent.copy(alpha = 0.25f))
+                        drawPath(path, accent, style = Stroke(1.5.dp.toPx()))
                     } else {
                         drawPath(path, Color(0x99FFFFFF), style = Stroke(1.dp.toPx()))
                     }
                 }
-                val a = dragStart; val b = dragEnd
-                if (a != null && b != null) {
-                    val tl = Offset(min(a.x, b.x), min(a.y, b.y))
-                    val size = Size(kotlin.math.abs(a.x - b.x), kotlin.math.abs(a.y - b.y))
-                    drawRect(Color(0x30FFD54F), tl, size)
-                    drawRect(Color(0xFFFFD54F), tl, size, style = Stroke(2.dp.toPx()))
+                crop?.let { c ->
+                    val tl = toView(Pt(c.left, c.top))
+                    val br = toView(Pt(c.right, c.bottom))
+                    val shade = Color(0x88000000)
+                    // Dim everything outside the frame.
+                    drawRect(shade, Offset(0f, 0f), Size(size.width, tl.y))
+                    drawRect(shade, Offset(0f, br.y), Size(size.width, size.height - br.y))
+                    drawRect(shade, Offset(0f, tl.y), Size(tl.x, br.y - tl.y))
+                    drawRect(shade, Offset(br.x, tl.y), Size(size.width - br.x, br.y - tl.y))
+                    drawRect(Color.White, tl, Size(br.x - tl.x, br.y - tl.y), style = Stroke(2.dp.toPx()))
+                    // Corner handles (L shapes) and edge handles (short bars).
+                    val arm = 18.dp.toPx()
+                    val thick = 4.dp.toPx()
+                    listOf(
+                        Triple(tl, 1f, 1f), Triple(Offset(br.x, tl.y), -1f, 1f),
+                        Triple(Offset(tl.x, br.y), 1f, -1f), Triple(br, -1f, -1f),
+                    ).forEach { (p, dx, dy) ->
+                        drawLine(Color.White, p, Offset(p.x + dx * arm, p.y), thick)
+                        drawLine(Color.White, p, Offset(p.x, p.y + dy * arm), thick)
+                    }
+                    val midX = (tl.x + br.x) / 2
+                    val midY = (tl.y + br.y) / 2
+                    val bar = 10.dp.toPx()
+                    drawLine(Color.White, Offset(midX - bar, tl.y), Offset(midX + bar, tl.y), thick)
+                    drawLine(Color.White, Offset(midX - bar, br.y), Offset(midX + bar, br.y), thick)
+                    drawLine(Color.White, Offset(tl.x, midY - bar), Offset(tl.x, midY + bar), thick)
+                    drawLine(Color.White, Offset(br.x, midY - bar), Offset(br.x, midY + bar), thick)
                 }
             }
             if (s.reRecognizing) {
@@ -205,10 +286,24 @@ fun ResultScreen(
         }
 
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
+            if (r.blurry) {
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = 4.dp)
+                        .background(MaterialTheme.colorScheme.errorContainer, androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                        .padding(start = 12.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "사진이 흔들렸어요. 다시 찍으면 더 정확해요.",
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        fontSize = 13.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = onRetake) { Text("다시 찍기") }
+                }
+            }
+            // Only the paragraph toggle stays visible; everything else lives in the "⋯" menu.
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (pieces.isNotEmpty()) {
                     FilterChip(
                         selected = mergeParagraphs,
@@ -217,44 +312,99 @@ fun ResultScreen(
                         leadingIcon = { Icon(Icons.Filled.WrapText, contentDescription = null, modifier = Modifier.size(16.dp)) },
                     )
                 }
-                AssistChip(
-                    onClick = { onReRecognize(nextLang) },
-                    enabled = !s.reRecognizing,
-                    label = { Text(nextLangLabel) },
-                    leadingIcon = { Icon(Icons.Filled.Translate, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                )
                 if (pieces.isNotEmpty()) {
-                    AssistChip(
-                        onClick = {
-                            val next = if (allSelected) emptySet() else pieces.indices.toSet()
-                            recompute(next, mergeParagraphs)
-                        },
-                        label = { Text(if (allSelected) "선택 해제" else "전체 선택") },
-                        leadingIcon = { Icon(Icons.Filled.SelectAll, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    Spacer(Modifier.width(6.dp))
+                    FilterChip(
+                        selected = crop != null,
+                        onClick = { if (crop == null) startCrop() else stopCrop() },
+                        label = { Text("부분 선택") },
+                        leadingIcon = { Icon(Icons.Filled.Crop, contentDescription = null, modifier = Modifier.size(16.dp)) },
                     )
                 }
-                if (pieces.isNotEmpty() && canReset) {
-                    AssistChip(
-                        onClick = {
-                            selected = pieces.indices.toSet()
-                            mergeParagraphs = initialMergeParagraphs
-                            text = r.text
-                        },
-                        label = { Text("되돌리기") },
-                        leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    )
-                }
-                if (text.isNotBlank()) {
-                    AssistChip(
-                        onClick = { onTextUsed(text); showSummaryDialog = true },
-                        label = { Text("AI 요약") },
-                        leadingIcon = { Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    )
-                    AssistChip(
-                        onClick = { onTextUsed(text); showPdfDialog = true },
-                        label = { Text("PDF") },
-                        leadingIcon = { Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    )
+                Spacer(Modifier.weight(1f))
+                Box {
+                    IconButton(onClick = { showMenu = true }) {
+                        Icon(Icons.Filled.MoreHoriz, contentDescription = "더 보기")
+                    }
+                    DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text(nextLangLabel) },
+                            enabled = !s.reRecognizing,
+                            leadingIcon = { Icon(Icons.Filled.Translate, contentDescription = null) },
+                            onClick = { showMenu = false; onReRecognize(nextLang) },
+                        )
+                        if (pieces.isNotEmpty()) {
+                            DropdownMenuItem(
+                                text = { Text(if (allSelected) "선택 해제" else "전체 선택") },
+                                leadingIcon = { Icon(Icons.Filled.SelectAll, contentDescription = null) },
+                                onClick = {
+                                    showMenu = false
+                                    crop = null
+                                    recompute(if (allSelected) emptySet() else pieces.indices.toSet(), mergeParagraphs)
+                                },
+                            )
+                        }
+                        if (pieces.isNotEmpty() && canReset) {
+                            DropdownMenuItem(
+                                text = { Text("되돌리기") },
+                                leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null) },
+                                onClick = {
+                                    showMenu = false
+                                    crop = null
+                                    selected = pieces.indices.toSet()
+                                    mergeParagraphs = initialMergeParagraphs
+                                    text = r.text
+                                },
+                            )
+                        }
+                        if (selected.isNotEmpty()) {
+                            DropdownMenuItem(
+                                text = { Text("표로 복사 (엑셀용)") },
+                                leadingIcon = { Icon(Icons.Filled.TableChart, contentDescription = null) },
+                                onClick = {
+                                    showMenu = false
+                                    val table = joinLinesAsTable(
+                                        pieces.filterIndexed { i, _ -> i in selected }.map { it.box to it.text },
+                                    )
+                                    ShareHelper.copyToClipboard(context, table, "표로 복사했어요. 엑셀이나 시트에 붙여 넣으세요.")
+                                },
+                            )
+                        }
+                        if (text.isNotBlank()) {
+                            DropdownMenuItem(
+                                text = { Text("번역") },
+                                leadingIcon = { Icon(Icons.Filled.GTranslate, contentDescription = null) },
+                                onClick = { showMenu = false; showTranslate = true },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (speaker.speaking) "읽기 멈춤" else "소리로 읽기") },
+                                leadingIcon = {
+                                    Icon(if (speaker.speaking) Icons.Filled.Stop else Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null)
+                                },
+                                onClick = { showMenu = false; speaker.toggle(text) },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("명사만 뽑기") },
+                                leadingIcon = { Icon(Icons.Filled.Sell, contentDescription = null) },
+                                onClick = { showMenu = false; showNouns = true },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("금액 계산") },
+                                leadingIcon = { Icon(Icons.Filled.Calculate, contentDescription = null) },
+                                onClick = { showMenu = false; showAmounts = true },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("AI 요약") },
+                                leadingIcon = { Icon(Icons.Filled.AutoAwesome, contentDescription = null) },
+                                onClick = { showMenu = false; onTextUsed(text); showSummaryDialog = true },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("PDF로 저장") },
+                                leadingIcon = { Icon(Icons.Filled.PictureAsPdf, contentDescription = null) },
+                                onClick = { showMenu = false; onTextUsed(text); showPdfDialog = true },
+                            )
+                        }
+                    }
                 }
             }
 
@@ -270,18 +420,28 @@ fun ResultScreen(
                 SmartActionChips(text)
             }
             Spacer(Modifier.height(4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onRetake, modifier = Modifier.weight(1f)) { Text("다시") }
+            // With "보낸 뒤 카메라로 돌아가기", each send closes the result so the next shot is one tap away.
+            fun sent() { if (returnAfterSend) onRetake() }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(onClick = onRetake, modifier = Modifier.weight(1f), contentPadding = TightButtonPadding) { Text("다시") }
                 Button(
-                    onClick = { onTextUsed(text); ShareHelper.copyToClipboard(context, text) },
+                    onClick = { onTextUsed(text); ShareHelper.copyToClipboard(context, text); sent() },
                     enabled = text.isNotBlank(),
                     modifier = Modifier.weight(1f),
+                    contentPadding = TightButtonPadding,
                 ) { Text("복사") }
                 Button(
-                    onClick = { onTextUsed(text); ShareHelper.openShareSheet(context, text) },
+                    onClick = { onTextUsed(text); ShareHelper.openShareSheet(context, text); sent() },
                     enabled = text.isNotBlank(),
                     modifier = Modifier.weight(1f),
+                    contentPadding = TightButtonPadding,
                 ) { Text("공유") }
+                Button(
+                    onClick = { onTextUsed(text); onSendToPc(text); sent() },
+                    enabled = text.isNotBlank(),
+                    modifier = Modifier.weight(1f),
+                    contentPadding = TightButtonPadding,
+                ) { Text("PC로") }
             }
         }
     }
@@ -307,6 +467,17 @@ fun ResultScreen(
             onDismiss = { showSummaryDialog = false },
         )
     }
+
+    if (showTranslate) {
+        TranslateDialog(
+            sourceText = text,
+            onApply = { translated -> text = translated },
+            onDismiss = { showTranslate = false },
+        )
+    }
+
+    if (showAmounts) AmountDialog(text = text, onDismiss = { showAmounts = false })
+    if (showNouns) NounsDialog(text = text, onApply = { text = it }, onDismiss = { showNouns = false })
 }
 
 /** Displays merged text from multi-page batch capture, with AI summary and PDF export & share. */
@@ -315,6 +486,7 @@ fun BatchResultScreen(
     s: OcrUiState.BatchDone,
     geminiApiKey: String,
     onClose: () -> Unit,
+    onSendToPc: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     var text by remember(s) { mutableStateOf(s.combinedText) }
@@ -366,6 +538,11 @@ fun BatchResultScreen(
                     enabled = text.isNotBlank(),
                     modifier = Modifier.weight(1f),
                 ) { Text("공유") }
+                Button(
+                    onClick = { onSendToPc(text) },
+                    enabled = text.isNotBlank(),
+                    modifier = Modifier.weight(1f),
+                ) { Text("PC로") }
             }
         }
     }
@@ -510,3 +687,50 @@ private fun PdfExportDialog(
         },
     )
 }
+
+/** Which part of the selection frame a drag grabbed. */
+private enum class CropHandle { NONE, MOVE, LEFT, TOP, RIGHT, BOTTOM, TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT }
+
+/** Corners win over edges, edges over the middle; [t] is the touch tolerance in view pixels. */
+private fun pickHandle(v: Rect, p: Offset, t: Float): CropHandle {
+    fun near(a: Offset) = (a - p).getDistance() < t * 1.3f
+    return when {
+        near(v.topLeft) -> CropHandle.TOP_LEFT
+        near(v.topRight) -> CropHandle.TOP_RIGHT
+        near(v.bottomLeft) -> CropHandle.BOTTOM_LEFT
+        near(v.bottomRight) -> CropHandle.BOTTOM_RIGHT
+        p.y in (v.top - t)..(v.bottom + t) && kotlin.math.abs(p.x - v.left) < t -> CropHandle.LEFT
+        p.y in (v.top - t)..(v.bottom + t) && kotlin.math.abs(p.x - v.right) < t -> CropHandle.RIGHT
+        p.x in (v.left - t)..(v.right + t) && kotlin.math.abs(p.y - v.top) < t -> CropHandle.TOP
+        p.x in (v.left - t)..(v.right + t) && kotlin.math.abs(p.y - v.bottom) < t -> CropHandle.BOTTOM
+        v.contains(p) -> CropHandle.MOVE
+        else -> CropHandle.NONE
+    }
+}
+
+/** Moves or resizes [c] (image pixels) by (dx, dy), keeping it inside the image and at least [minSide] big. */
+private fun dragCrop(c: Rect, h: CropHandle, dx: Float, dy: Float, w: Float, hgt: Float, minSide: Float): Rect {
+    if (h == CropHandle.MOVE) {
+        val nx = (c.left + dx).coerceIn(0f, max(0f, w - c.width))
+        val ny = (c.top + dy).coerceIn(0f, max(0f, hgt - c.height))
+        return Rect(nx, ny, nx + c.width, ny + c.height)
+    }
+    // A frame that started smaller than the minimum is first grown around its centre.
+    val side = min(minSide, min(w, hgt))
+    val gw = max(c.width, side)
+    val gh = max(c.height, side)
+    var l = (c.center.x - gw / 2).coerceIn(0f, w - gw)
+    var t = (c.center.y - gh / 2).coerceIn(0f, hgt - gh)
+    var r = l + gw
+    var b = t + gh
+    if (h == CropHandle.LEFT || h == CropHandle.TOP_LEFT || h == CropHandle.BOTTOM_LEFT) l = clamp(l + dx, 0f, r - side)
+    if (h == CropHandle.RIGHT || h == CropHandle.TOP_RIGHT || h == CropHandle.BOTTOM_RIGHT) r = clamp(r + dx, l + side, w)
+    if (h == CropHandle.TOP || h == CropHandle.TOP_LEFT || h == CropHandle.TOP_RIGHT) t = clamp(t + dy, 0f, b - side)
+    if (h == CropHandle.BOTTOM || h == CropHandle.BOTTOM_LEFT || h == CropHandle.BOTTOM_RIGHT) b = clamp(b + dy, t + side, hgt)
+    return Rect(l, t, r, b)
+}
+
+/** Like coerceIn, but never throws when the range is empty (a frame smaller than the minimum). */
+private fun clamp(v: Float, lo: Float, hi: Float): Float = if (hi < lo) v else v.coerceIn(lo, hi)
+
+private val TightButtonPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 8.dp)
