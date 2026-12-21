@@ -79,6 +79,8 @@ dependencies {
     implementation("com.google.mlkit:language-id:17.0.6")
     // QR codes and barcodes in the live camera view (bundled model).
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
+    // "명사만 뽑기": on-device Korean morphological analysis.
+    implementation("com.github.shin285:KOMORAN:3.3.9")
 
     testImplementation("junit:junit:4.13.2")
 }

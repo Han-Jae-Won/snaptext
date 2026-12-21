@@ -312,3 +312,82 @@ fun AmountDialog(text: String, onDismiss: () -> Unit) {
         dismissButton = { TextButton(onClick = onDismiss) { Text("닫기") } },
     )
 }
+
+// ---------------------------------------------------------------- Nouns
+
+/** "명사만 뽑기": nouns as chips (tap one to leave it out), then copy or put them in the result. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+fun NounsDialog(text: String, onApply: (String) -> Unit, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var nouns by remember { mutableStateOf<List<com.snaptext.Noun>?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    var byCount by remember { mutableStateOf(false) }
+    var removed by remember { mutableStateOf(emptySet<String>()) }
+    LaunchedEffect(text) {
+        runCatching {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { com.snaptext.Nouns.extract(text) }
+        }.onSuccess { nouns = it }.onFailure { failed = true }
+    }
+    val shown = nouns.orEmpty().let { list -> if (byCount) list.sortedByDescending { it.count } else list }
+    val kept = shown.filter { it.word !in removed }.map { it.word }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("명사만 뽑기") },
+        text = {
+            Column {
+                when {
+                    failed -> Text("명사를 뽑지 못했어요.")
+                    nouns == null -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(10.dp))
+                        Text("사전을 불러오는 중… (처음 한 번만 잠깐 걸려요)", fontSize = 13.sp)
+                    }
+                    shown.isEmpty() -> Text("명사를 찾지 못했어요.")
+                    else -> {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(selected = !byCount, onClick = { byCount = false }, label = { Text("나온 순", fontSize = 12.sp) })
+                            FilterChip(selected = byCount, onClick = { byCount = true }, label = { Text("많이 나온 순", fontSize = 12.sp) })
+                        }
+                        Text(
+                            "누르면 빼고, 다시 누르면 넣어요.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 4.dp),
+                        )
+                        androidx.compose.foundation.layout.FlowRow(
+                            Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            shown.forEach { n ->
+                                val off = n.word in removed
+                                FilterChip(
+                                    selected = !off,
+                                    onClick = { removed = if (off) removed - n.word else removed + n.word },
+                                    label = {
+                                        Text(
+                                            if (n.count > 1) "${n.word} ×${n.count}" else n.word,
+                                            textDecoration = if (off) androidx.compose.ui.text.style.TextDecoration.LineThrough else null,
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = kept.isNotEmpty(), onClick = {
+                ShareHelper.copyToClipboard(context, kept.joinToString("\n"), "명사 ${kept.size}개를 복사했어요.")
+            }) { Text("복사") }
+        },
+        dismissButton = {
+            Row {
+                TextButton(enabled = kept.isNotEmpty(), onClick = { onApply(kept.joinToString("\n")); onDismiss() }) { Text("결과에 넣기") }
+                TextButton(onClick = onDismiss) { Text("닫기") }
+            }
+        },
+    )
+}

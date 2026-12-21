@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Crop
+import androidx.compose.material.icons.filled.Sell
 import androidx.compose.material.icons.filled.GTranslate
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -125,6 +126,7 @@ fun ResultScreen(
     var showMenu by remember { mutableStateOf(false) }
     var showTranslate by remember { mutableStateOf(false) }
     var showAmounts by remember { mutableStateOf(false) }
+    var showNouns by remember { mutableStateOf(false) }
     val speaker = rememberSpeaker()
     val image = remember(s.photo) { s.photo.asImageBitmap() }
     val accent = MaterialTheme.colorScheme.primary
@@ -382,6 +384,11 @@ fun ResultScreen(
                                 onClick = { showMenu = false; speaker.toggle(text) },
                             )
                             DropdownMenuItem(
+                                text = { Text("명사만 뽑기") },
+                                leadingIcon = { Icon(Icons.Filled.Sell, contentDescription = null) },
+                                onClick = { showMenu = false; showNouns = true },
+                            )
+                            DropdownMenuItem(
                                 text = { Text("금액 계산") },
                                 leadingIcon = { Icon(Icons.Filled.Calculate, contentDescription = null) },
                                 onClick = { showMenu = false; showAmounts = true },
@@ -470,6 +477,7 @@ fun ResultScreen(
     }
 
     if (showAmounts) AmountDialog(text = text, onDismiss = { showAmounts = false })
+    if (showNouns) NounsDialog(text = text, onApply = { text = it }, onDismiss = { showNouns = false })
 }
 
 /** Displays merged text from multi-page batch capture, with AI summary and PDF export & share. */
