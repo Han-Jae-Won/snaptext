@@ -12,6 +12,11 @@ import androidx.lifecycle.viewModelScope
 import com.snaptext.HistoryItem
 import com.snaptext.HistoryStore
 import com.snaptext.OutputMode
+import com.snaptext.PcCode
+import com.snaptext.PcInbox
+import com.snaptext.PcMethod
+import com.snaptext.PcSend
+import com.snaptext.PcServer
 import com.snaptext.PdfSourcePage
 import com.snaptext.ocr.MlKitOcr
 import com.snaptext.Settings
@@ -65,6 +70,37 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         refreshHistory()
+        PcCode.load(app)
+        // Keep the PC page server in step with the setting.
+        viewModelScope.launch {
+            settings.collect { if (it.pcServer) PcServer.start() else PcServer.stop() }
+        }
+    }
+
+    /** The result screen's "PC로" button: sends by the method picked in settings. */
+    fun sendToPc(text: String) {
+        if (text.isBlank()) return
+        val app = getApplication<Application>()
+        val s = settings.value
+        when (s.pcMethod) {
+            PcMethod.BROWSER -> {
+                if (!s.pcServer) updateSettings { it.copy(pcServer = true) }
+                PcServer.start()
+                PcInbox.push(text)
+                val address = PcServer.address(app)
+                when {
+                    PcServer.pcConnected -> toast("PC로 보냈어요.")
+                    address != null -> toast("PC 브라우저에서 $address 를 열면 보여요. (코드 ${PcCode.current})")
+                    else -> toast("Wi-Fi에 연결해야 PC로 보낼 수 있어요.")
+                }
+            }
+            PcMethod.EMAIL -> {
+                if (s.myEmail.isBlank()) toast("설정에서 내 메일 주소를 넣어 두면 받는 사람이 자동으로 채워져요.")
+                PcSend.email(app, text, s.myEmail)
+            }
+            PcMethod.FILE -> runCatching { PcSend.textFile(app, text) }
+                .onFailure { toast("파일을 만들지 못했어요: ${it.message ?: it.javaClass.simpleName}") }
+        }
     }
 
     /** Shots still being read in the background ("바로 복사" / "앱으로 보내기" / "연속 촬영" modes). */
@@ -248,6 +284,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         val result = MlKitOcr.recognize(bitmap, s.language, s.mergeParagraphs)
         Log.i(TAG, "OCR ${result.elapsedMs}ms boxes=${result.boxCount} size=${result.imageWidth}x${result.imageHeight}\n${result.text}")
         if (result.text.isBlank()) return OcrUiState.Done(result, bitmap, null, s.language)
+        if (s.pcServer) PcInbox.push(result.text)
         val id = history.newId()
         val save = viewModelScope.launch(historyIo) {
             runCatching { history.save(id, bitmap, result.text) }.onFailure { Log.e(TAG, "History save failed", it) }

@@ -8,6 +8,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <!-- Needed only when the user invokes Google AI (Gemini API) summarization. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- "PC 브라우저로 받기": find the phone's Wi-Fi address to show to the user. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Only needed to save photos to the gallery on Android 9 and older. -->
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"

@@ -42,6 +42,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,6 +61,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import com.snaptext.GeminiSummarizer
 import com.snaptext.OutputMode
+import com.snaptext.PcMethod
 import com.snaptext.Settings
 import com.snaptext.ShareHelper
 import com.snaptext.ThemeMode
@@ -129,6 +131,41 @@ fun SettingsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> Uni
             subtitle = "줄 끝에서 끊긴 문장을 자동으로 한 줄로 이어 붙여요",
             checked = settings.mergeParagraphs,
             onCheckedChange = { checked -> onChange { it.copy(mergeParagraphs = checked) } },
+        )
+
+        Section("PC로 보내기")
+        Text(
+            "결과 화면의 \"PC로\" 버튼이 어떻게 보낼지 골라요.",
+            fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
+        PcMethod.entries.forEach { m ->
+            Choice(m.label, m.sub, settings.pcMethod == m) { onChange { it.copy(pcMethod = m) } }
+        }
+        ToggleRow(
+            title = "PC 브라우저로 받기",
+            subtitle = "켜 두면 찍을 때마다 같은 Wi-Fi의 PC 페이지에 글이 나타나요",
+            checked = settings.pcServer,
+            onCheckedChange = { checked -> onChange { it.copy(pcServer = checked) } },
+        )
+        if (settings.pcServer) PcLinkInfo()
+        if (settings.pcMethod == PcMethod.EMAIL) {
+            var email by remember { mutableStateOf(settings.myEmail) }
+            OutlinedTextField(
+                value = email,
+                onValueChange = { email = it; onChange { s -> s.copy(myEmail = it) } },
+                label = { Text("내 메일 주소") },
+                singleLine = true,
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Email),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
+        ToggleRow(
+            title = "보낸 뒤 카메라로 돌아가기",
+            subtitle = "복사·공유·PC로를 누르면 결과 화면이 닫혀 바로 다음 장을 찍어요",
+            checked = settings.returnAfterSend,
+            onCheckedChange = { checked -> onChange { it.copy(returnAfterSend = checked) } },
         )
 
         Section("Google AI 요약")
@@ -331,4 +368,38 @@ private fun AppPicker(onPick: (com.snaptext.ShareTarget) -> Unit, onDismiss: () 
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("취소") } },
     )
+}
+
+/** Where to point the PC's browser, the pairing code, and whether a PC is listening right now. */
+@Composable
+private fun PcLinkInfo() {
+    val context = LocalContext.current
+    var address by remember { mutableStateOf<String?>(null) }
+    var connected by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            address = com.snaptext.PcServer.address(context)
+            connected = com.snaptext.PcServer.pcConnected
+            kotlinx.coroutines.delay(1500)
+        }
+    }
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+            .background(MaterialTheme.colorScheme.surfaceVariant, androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+            .padding(12.dp),
+    ) {
+        val a = address
+        if (a == null) {
+            Text("Wi-Fi에 연결하면 주소가 나타나요.", fontSize = 13.sp)
+        } else {
+            Text("PC 브라우저 주소창에 입력하세요", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(a, fontSize = 18.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+            Text("코드  ${com.snaptext.PcCode.current}", fontSize = 15.sp)
+            Text(
+                if (connected) "PC가 연결되어 있어요" else "아직 연결된 PC가 없어요 · 폰과 PC가 같은 Wi-Fi여야 해요",
+                fontSize = 12.sp,
+                color = if (connected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
 }

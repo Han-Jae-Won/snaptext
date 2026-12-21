@@ -608,6 +608,8 @@ private fun CameraContent(
                     onRetake = vm::reset,
                     onReRecognize = vm::reRecognize,
                     onTextUsed = { vm.updateHistoryText(s.historyId, it) },
+                    onSendToPc = vm::sendToPc,
+                    returnAfterSend = settings.returnAfterSend,
                 )
             }
             is OcrUiState.BatchDone -> {
@@ -616,6 +618,7 @@ private fun CameraContent(
                     s = s,
                     geminiApiKey = settings.geminiApiKey,
                     onClose = vm::reset,
+                    onSendToPc = vm::sendToPc,
                 )
             }
             is OcrUiState.Error -> {

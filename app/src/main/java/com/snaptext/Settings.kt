@@ -26,6 +26,10 @@ data class Settings(
     val theme: ThemeMode = ThemeMode.SYSTEM,
     val livePreview: Boolean = true,
     val autoCapture: Boolean = false,
+    val pcServer: Boolean = false,
+    val pcMethod: PcMethod = PcMethod.BROWSER,
+    val myEmail: String = "",
+    val returnAfterSend: Boolean = false,
     val mergeParagraphs: Boolean = true,
     val geminiApiKey: String = "",
     val onboarded: Boolean = false,
@@ -51,6 +55,10 @@ class SettingsRepository private constructor(context: Context) {
         theme = enumOr(prefs.getString("theme", null), ThemeMode.SYSTEM),
         livePreview = prefs.getBoolean("livePreview", true),
         autoCapture = prefs.getBoolean("autoCapture", false),
+        pcServer = prefs.getBoolean("pcServer", false),
+        pcMethod = enumOr(prefs.getString("pcMethod", null), PcMethod.BROWSER),
+        myEmail = prefs.getString("myEmail", null).orEmpty(),
+        returnAfterSend = prefs.getBoolean("returnAfterSend", false),
         mergeParagraphs = prefs.getBoolean("mergeParagraphs", true),
         geminiApiKey = prefs.getString("geminiApiKey", null).orEmpty(),
         onboarded = prefs.getBoolean("onboarded", false),
@@ -66,6 +74,10 @@ class SettingsRepository private constructor(context: Context) {
             .putString("theme", s.theme.name)
             .putBoolean("livePreview", s.livePreview)
             .putBoolean("autoCapture", s.autoCapture)
+            .putBoolean("pcServer", s.pcServer)
+            .putString("pcMethod", s.pcMethod.name)
+            .putString("myEmail", s.myEmail.trim())
+            .putBoolean("returnAfterSend", s.returnAfterSend)
             .putBoolean("mergeParagraphs", s.mergeParagraphs)
             .putString("geminiApiKey", s.geminiApiKey.trim())
             .putBoolean("onboarded", s.onboarded)

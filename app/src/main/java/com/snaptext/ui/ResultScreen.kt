@@ -107,6 +107,8 @@ fun ResultScreen(
     onRetake: () -> Unit,
     onReRecognize: (OcrLanguage) -> Unit,
     onTextUsed: (String) -> Unit,
+    onSendToPc: (String) -> Unit = {},
+    returnAfterSend: Boolean = false,
 ) {
     val context = LocalContext.current
     val r = s.result
@@ -395,18 +397,28 @@ fun ResultScreen(
                 SmartActionChips(text)
             }
             Spacer(Modifier.height(4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onRetake, modifier = Modifier.weight(1f)) { Text("다시") }
+            // With "보낸 뒤 카메라로 돌아가기", each send closes the result so the next shot is one tap away.
+            fun sent() { if (returnAfterSend) onRetake() }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(onClick = onRetake, modifier = Modifier.weight(1f), contentPadding = TightButtonPadding) { Text("다시") }
                 Button(
-                    onClick = { onTextUsed(text); ShareHelper.copyToClipboard(context, text) },
+                    onClick = { onTextUsed(text); ShareHelper.copyToClipboard(context, text); sent() },
                     enabled = text.isNotBlank(),
                     modifier = Modifier.weight(1f),
+                    contentPadding = TightButtonPadding,
                 ) { Text("복사") }
                 Button(
-                    onClick = { onTextUsed(text); ShareHelper.openShareSheet(context, text) },
+                    onClick = { onTextUsed(text); ShareHelper.openShareSheet(context, text); sent() },
                     enabled = text.isNotBlank(),
                     modifier = Modifier.weight(1f),
+                    contentPadding = TightButtonPadding,
                 ) { Text("공유") }
+                Button(
+                    onClick = { onTextUsed(text); onSendToPc(text); sent() },
+                    enabled = text.isNotBlank(),
+                    modifier = Modifier.weight(1f),
+                    contentPadding = TightButtonPadding,
+                ) { Text("PC로") }
             }
         }
     }
@@ -450,6 +462,7 @@ fun BatchResultScreen(
     s: OcrUiState.BatchDone,
     geminiApiKey: String,
     onClose: () -> Unit,
+    onSendToPc: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     var text by remember(s) { mutableStateOf(s.combinedText) }
@@ -501,6 +514,11 @@ fun BatchResultScreen(
                     enabled = text.isNotBlank(),
                     modifier = Modifier.weight(1f),
                 ) { Text("공유") }
+                Button(
+                    onClick = { onSendToPc(text) },
+                    enabled = text.isNotBlank(),
+                    modifier = Modifier.weight(1f),
+                ) { Text("PC로") }
             }
         }
     }
@@ -690,3 +708,5 @@ private fun dragCrop(c: Rect, h: CropHandle, dx: Float, dy: Float, w: Float, hgt
 
 /** Like coerceIn, but never throws when the range is empty (a frame smaller than the minimum). */
 private fun clamp(v: Float, lo: Float, hi: Float): Float = if (hi < lo) v else v.coerceIn(lo, hi)
+
+private val TightButtonPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 8.dp)
