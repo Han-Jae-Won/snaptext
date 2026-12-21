@@ -146,6 +146,20 @@ class JoinLinesTest {
     }
 
     @Test
+    fun leavesProductNamesAndCodesAlone() {
+        // Letter groups next to a number are part of a name or code, not misread digits.
+        assertEquals("ISO-9001", fixDigits("ISO-9001"))
+        assertEquals("B-52", fixDigits("B-52"))
+        assertEquals("Model S-10", fixDigits("Model S-10"))
+        assertEquals("IS-95", fixDigits("IS-95"))
+        assertEquals("DB2-10", fixDigits("DB2-10"))
+        assertEquals("IO-1234", fixDigits("IO-1234"))
+        // A lookalike that sits between digits is still fixed.
+        assertEquals("1123-4567", fixDigits("1l23-4567"))
+        assertEquals("010-1234-5678", fixDigits("O1O-1234-5678"))
+    }
+
+    @Test
     fun prefersLatinEngineForLinesWithoutHangul() {
         val kor = listOf(piece(0f, 0f, "안녕하세요", 0.9f), piece(0f, 40f, "WWW.SNAPTEXT.C0M", 0.7f))
         val lat = listOf(piece(2f, 1f, "Aniyeong", 0.5f), piece(1f, 41f, "www.snaptext.com", 0.8f))

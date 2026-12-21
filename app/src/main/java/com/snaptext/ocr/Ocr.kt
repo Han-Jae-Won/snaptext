@@ -317,6 +317,8 @@ private fun toDigitLookalike(c: Char): Char = when (c) {
  * (phone numbers, amounts, accounts, dates): O/o/D->0, I/l/|->1, S/s->5, B->8, Z->2.
  * A token qualifies when, after the swap, it is digits (optionally grouped by , . - : /), and it
  * already had real digits: at least two, and either a separator or at most a quarter letters.
+ * Even then each group between separators is fixed on its own (see [fixDigitGroup]), so names and
+ * codes such as ISO-9001, B-52 or DB2-10 keep their letters.
  */
 fun fixDigits(text: String): String = numberishToken.replace(text) { m ->
     val t = m.value
@@ -327,7 +329,33 @@ fun fixDigits(text: String): String = numberishToken.replace(text) { m ->
     val hasSeparator = t.any { it in ",.-:/" }
     val alnum = digits + letters
     val ok = digits >= 2 && (hasSeparator || (alnum >= 4 && letters * 4 <= alnum))
-    if (ok) swapped else t
+    if (!ok) return@replace t
+    digitGroup.replace(t) { g -> fixDigitGroup(g.value, first = g.range.first == 0) }
+}
+
+private val digitGroup = Regex("""[^,.\-:/]+""")
+
+private fun isZeroLetter(c: Char) = c == 'O' || c == 'o'
+
+/**
+ * One group of a number token. O/o becomes 0 when the group has a real digit (O1O, 2O26), or when the
+ * whole group is O's after an earlier group (13,OOO). Any other lookalike (I, l, |, S, B, Z, D)
+ * becomes a digit only when it sits between digits (1l23). A group with no real digit (ISO, B, IS)
+ * is a word or code prefix and stays as it is.
+ */
+internal fun fixDigitGroup(g: String, first: Boolean): String {
+    if (g.none { it.isDigit() }) {
+        return if (!first && g.all(::isZeroLetter)) "0".repeat(g.length) else g
+    }
+    fun digitish(i: Int) = i in g.indices && (g[i].isDigit() || isZeroLetter(g[i]))
+    return g.mapIndexed { i, c ->
+        when {
+            c.isDigit() -> c
+            isZeroLetter(c) -> '0'
+            digitish(i - 1) && digitish(i + 1) -> toDigitLookalike(c)
+            else -> c
+        }
+    }.joinToString("")
 }
 
 /** Median line height of a pass, in that pass's pixels (0 when nothing was read). */
