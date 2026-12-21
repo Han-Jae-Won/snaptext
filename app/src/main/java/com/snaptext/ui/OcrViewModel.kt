@@ -13,7 +13,6 @@ import com.snaptext.HistoryItem
 import com.snaptext.HistoryStore
 import com.snaptext.OutputMode
 import com.snaptext.PcCode
-import com.snaptext.PcInbox
 import com.snaptext.PcMethod
 import com.snaptext.PcSend
 import com.snaptext.PcServer
@@ -73,6 +72,8 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
     init {
         refreshHistory()
         PcCode.load(app)
+        // The server stops itself after a while without use; the setting follows so the screen agrees.
+        PcServer.onIdleStop = { updateSettings { it.copy(pcServer = false) } }
         // Keep the PC page server in step with the setting.
         viewModelScope.launch {
             settings.collect { if (it.pcServer) PcServer.start() else PcServer.stop() }
@@ -88,11 +89,11 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
             PcMethod.BROWSER -> {
                 if (!s.pcServer) updateSettings { it.copy(pcServer = true) }
                 PcServer.start()
-                PcInbox.push(text)
+                PcServer.send(text)
                 val address = PcServer.address(app)
                 when {
                     PcServer.pcConnected -> toast("PC로 보냈어요.")
-                    address != null -> toast("PC 브라우저에서 $address 를 열면 보여요. (코드 ${PcCode.current})")
+                    address != null -> toast("PC 브라우저에서 $address 를 열고, 설정 화면의 코드를 넣으면 보여요.")
                     else -> toast("Wi-Fi에 연결해야 PC로 보낼 수 있어요.")
                 }
             }
@@ -303,9 +304,9 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
             throw RetakeSignal()
         }
         autoRetried = false
-        Log.i(TAG, "OCR ${result.elapsedMs}ms boxes=${result.boxCount} size=${result.imageWidth}x${result.imageHeight}\n${result.text}")
+        // Only numbers in the log: the text itself can hold account or ID numbers.
+        Log.i(TAG, "OCR ${result.elapsedMs}ms boxes=${result.boxCount} size=${result.imageWidth}x${result.imageHeight} chars=${result.text.length}")
         if (result.text.isBlank()) return OcrUiState.Done(result, bitmap, null, s.language)
-        if (s.pcServer) PcInbox.push(result.text)
         val id = history.newId()
         val save = viewModelScope.launch(historyIo) {
             runCatching { history.save(id, bitmap, result.text) }.onFailure { Log.e(TAG, "History save failed", it) }

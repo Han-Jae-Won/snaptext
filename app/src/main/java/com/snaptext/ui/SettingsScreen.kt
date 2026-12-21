@@ -145,7 +145,7 @@ fun SettingsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> Uni
         }
         ToggleRow(
             title = "PC 브라우저로 받기",
-            subtitle = "켜 두면 찍을 때마다 같은 Wi-Fi의 PC 페이지에 글이 나타나요",
+            subtitle = "켜 두면 \"PC로\"를 누른 글이 같은 Wi-Fi의 PC 페이지에 나타나요 · 10분 동안 안 쓰면 꺼져요",
             checked = settings.pcServer,
             onCheckedChange = { checked -> onChange { it.copy(pcServer = checked) } },
         )
@@ -394,7 +394,14 @@ private fun PcLinkInfo() {
         } else {
             Text("PC 브라우저 주소창에 입력하세요", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(a, fontSize = 18.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-            Text("코드  ${com.snaptext.PcCode.current}", fontSize = 15.sp)
+            var code by remember { mutableStateOf(com.snaptext.PcCode.current) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("코드  ${com.snaptext.PcToken.display(code)}", fontSize = 15.sp, modifier = Modifier.weight(1f))
+                TextButton(onClick = {
+                    com.snaptext.PcServer.newCode(context)
+                    code = com.snaptext.PcCode.current
+                }) { Text("새 코드") }
+            }
             Text(
                 if (connected) "PC가 연결되어 있어요" else "아직 연결된 PC가 없어요 · 폰과 PC가 같은 Wi-Fi여야 해요",
                 fontSize = 12.sp,

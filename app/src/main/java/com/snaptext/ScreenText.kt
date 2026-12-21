@@ -189,7 +189,6 @@ class ScreenCaptureService : Service() {
             return
         }
         withContext(Dispatchers.IO) { runCatching { HistoryStore(applicationContext).save(bitmap, text) } }
-        if (settings.pcServer) PcInbox.push(text)
         ShareHelper.copyToClipboard(this, text, "화면 글자 복사됨 · ${text.length}자")
     }
 

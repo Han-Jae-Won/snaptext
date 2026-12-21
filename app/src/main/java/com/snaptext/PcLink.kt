@@ -7,9 +7,7 @@ import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.FileProvider
-import java.io.BufferedReader
 import java.io.File
-import java.io.InputStreamReader
 import java.io.OutputStream
 import java.net.Inet4Address
 import java.net.ServerSocket
@@ -18,7 +16,10 @@ import java.net.SocketTimeoutException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.Executors
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 /** How the result screen's "PC로" button sends text to a computer. */
@@ -28,39 +29,31 @@ enum class PcMethod(val label: String, val sub: String) {
     FILE("텍스트 파일로", "Quick Share 등으로 .txt 파일을 보내요"),
 }
 
-/** Texts waiting for the PC page. Newest first; kept only in memory. */
-object PcInbox {
-    data class Entry(val id: Long, val time: Long, val text: String)
-
-    private val lock = Any()
-    private val entries = ArrayDeque<Entry>()
-    private var nextId = 1L
-
-    fun push(text: String) {
-        if (text.isBlank()) return
-        synchronized(lock) {
-            entries.addFirst(Entry(nextId++, System.currentTimeMillis(), text))
-            while (entries.size > 30) entries.removeLast()
-        }
-    }
-
-    fun snapshot(): List<Entry> = synchronized(lock) { entries.toList() }
-}
-
 /**
  * "PC 브라우저로 받기": a tiny web page served from the phone on the local Wi-Fi. The PC opens
- * http://<phone ip>:<port>, enters the 4-digit code once, and every new text appears there.
- * Nothing leaves the local network; the server lives only while the app's process does.
+ * http://<phone ip>:<port> and enters the pairing code once; texts sent with the "PC로" button
+ * appear there. Only devices on the local network may connect, wrong codes lock the page for a
+ * while (see [PcGuard]), and the server stops by itself after [IDLE_STOP_MS] without use.
  */
 object PcServer {
     private const val TAG = "SnapText"
     private const val FIRST_PORT = 8765
+    /** Stops by itself when no PC has fetched and nothing was sent for this long. */
+    const val IDLE_STOP_MS = 10 * 60 * 1000L
 
     @Volatile var port: Int = 0
         private set
     @Volatile private var server: ServerSocket? = null
     @Volatile private var lastPollMs = 0L
-    private val pool = Executors.newFixedThreadPool(4)
+    @Volatile private var lastUseMs = 0L
+    /** Called (on a background thread) when the server stopped itself for being idle. */
+    @Volatile var onIdleStop: (() -> Unit)? = null
+
+    private val guard = PcGuard { SystemClock.elapsedRealtime() }
+    // At most 4 requests at once and 16 waiting; anything more is dropped instead of piling up.
+    private val pool = ThreadPoolExecutor(
+        4, 4, 30, TimeUnit.SECONDS, ArrayBlockingQueue(16), ThreadPoolExecutor.AbortPolicy(),
+    )
 
     val running get() = server != null
 
@@ -74,10 +67,28 @@ object PcServer {
             ?: return
         server = socket
         port = socket.localPort
+        lastUseMs = SystemClock.elapsedRealtime()
         thread(name = "pc-link", isDaemon = true) {
             while (!socket.isClosed) {
                 val client = runCatching { socket.accept() }.getOrNull() ?: break
-                pool.execute { runCatching { handle(client) }.onFailure { Log.w(TAG, "pc-link", it) } }
+                if (!PcHttp.isLocalPeer(client.inetAddress)) {
+                    runCatching { client.close() }
+                    continue
+                }
+                try {
+                    pool.execute { runCatching { handle(client) }.onFailure { Log.w(TAG, "pc-link", it) } }
+                } catch (_: RejectedExecutionException) {
+                    runCatching { client.close() }
+                }
+            }
+        }
+        thread(name = "pc-link-idle", isDaemon = true) {
+            while (server === socket) {
+                SystemClock.sleep(30_000)
+                if (server === socket && SystemClock.elapsedRealtime() - lastUseMs > IDLE_STOP_MS) {
+                    stop()
+                    onIdleStop?.invoke()
+                }
             }
         }
     }
@@ -87,6 +98,19 @@ object PcServer {
         runCatching { server?.close() }
         server = null
         port = 0
+        PcInbox.clear()
+    }
+
+    /** Puts a text on the PC page (the "PC로" button). */
+    fun send(text: String) {
+        lastUseMs = SystemClock.elapsedRealtime()
+        PcInbox.push(text)
+    }
+
+    /** Makes a new pairing code; any PC paired with the old one must enter the new one. */
+    fun newCode(context: Context) {
+        PcCode.regenerate(context)
+        guard.reset()
     }
 
     /** The phone's Wi-Fi address as the PC should type it, or null when not on a network. */
@@ -101,67 +125,31 @@ object PcServer {
 
     private fun handle(client: Socket) = client.use { s ->
         s.soTimeout = 5_000
-        val reader = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
-        val requestLine = try {
-            reader.readLine()
+        val head = try {
+            PcHttp.readHead(s.getInputStream())
         } catch (_: SocketTimeoutException) {
             null
         } ?: return
-        val headers = HashMap<String, String>()
-        while (true) {
-            val line = reader.readLine() ?: break
-            if (line.isEmpty()) break
-            val i = line.indexOf(':')
-            if (i > 0) headers[line.substring(0, i).trim().lowercase()] = line.substring(i + 1).trim()
+        val r = PcHttp.route(head, port, PcCode.current, guard, PAGE, System.currentTimeMillis())
+        if (r.polled) {
+            lastPollMs = SystemClock.elapsedRealtime()
+            lastUseMs = lastPollMs
         }
-        val parts = requestLine.split(" ")
-        val method = parts.getOrNull(0).orEmpty()
-        val path = parts.getOrNull(1).orEmpty()
-        val out = s.getOutputStream()
-        when {
-            method != "GET" -> respond(out, 405, "text/plain", "Method Not Allowed")
-            path == "/" || path.startsWith("/?") -> respond(out, 200, "text/html; charset=utf-8", PAGE)
-            path.startsWith("/api/items") -> {
-                val code = headers["x-snaptext-code"].orEmpty()
-                if (code != PcCode.current) {
-                    respond(out, 401, "application/json", """{"error":"code"}""")
-                } else {
-                    lastPollMs = SystemClock.elapsedRealtime()
-                    val after = Uri.parse("http://x$path").getQueryParameter("after")?.toLongOrNull() ?: 0L
-                    val json = PcInbox.snapshot().filter { it.id > after }.joinToString(",", "[", "]") {
-                        """{"id":${it.id},"time":${it.time},"text":${jsonString(it.text)}}"""
-                    }
-                    respond(out, 200, "application/json; charset=utf-8", json)
-                }
-            }
-            else -> respond(out, 404, "text/plain", "Not Found")
-        }
+        respond(s.getOutputStream(), r.status, r.type, r.body)
     }
 
     private fun respond(out: OutputStream, status: Int, type: String, body: String) {
         val bytes = body.toByteArray(Charsets.UTF_8)
-        val reason = when (status) { 200 -> "OK"; 401 -> "Unauthorized"; 404 -> "Not Found"; else -> "Error" }
+        val reason = when (status) {
+            200 -> "OK"; 400 -> "Bad Request"; 401 -> "Unauthorized"; 404 -> "Not Found"
+            405 -> "Method Not Allowed"; 429 -> "Too Many Requests"; else -> "Error"
+        }
         val head = "HTTP/1.1 $status $reason\r\nContent-Type: $type\r\nContent-Length: ${bytes.size}\r\n" +
-            "Cache-Control: no-store\r\nConnection: close\r\n\r\n"
+            "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n" +
+            "Referrer-Policy: no-referrer\r\nConnection: close\r\n\r\n"
         out.write(head.toByteArray(Charsets.US_ASCII))
         out.write(bytes)
         out.flush()
-    }
-
-    internal fun jsonString(s: String): String {
-        val sb = StringBuilder("\"")
-        for (c in s) {
-            when {
-                c == '"' -> sb.append("\\\"")
-                c == '\\' -> sb.append("\\\\")
-                c == '\n' -> sb.append("\\n")
-                c == '\r' -> sb.append("\\r")
-                c == '\t' -> sb.append("\\t")
-                c < ' ' -> sb.append("\\u%04x".format(c.code))
-                else -> sb.append(c)
-            }
-        }
-        return sb.append('"').toString()
     }
 
     private val PAGE = """
@@ -175,12 +163,12 @@ h1{font-size:20px;margin:0 0 4px}.sub{color:#666;font-size:13px;margin-bottom:16
 .meta{display:flex;justify-content:space-between;align-items:center;color:#888;font-size:12px;margin-bottom:6px}
 pre{white-space:pre-wrap;word-break:break-word;margin:0;font:15px/1.5 inherit}
 button{border:0;border-radius:10px;background:#2f6bff;color:#fff;padding:7px 14px;font-size:13px;cursor:pointer}
-button.done{background:#2e9d5b}input{font-size:22px;letter-spacing:8px;width:120px;text-align:center;padding:8px;border-radius:10px;border:1px solid #ccc}
+button.done{background:#2e9d5b}input{font-size:22px;letter-spacing:4px;width:200px;text-transform:uppercase;text-align:center;padding:8px;border-radius:10px;border:1px solid #ccc}
 .new{outline:2px solid #2f6bff}
 </style></head><body>
-<h1>스냅텍스트</h1><div class="sub" id="status">폰에서 찍으면 여기에 바로 나타나요.</div>
-<div id="login" style="display:none" class="card">폰 설정 화면에 보이는 4자리 코드를 넣어 주세요.<br><br>
-<input id="code" maxlength="4" inputmode="numeric"> <button onclick="save()">연결</button></div>
+<h1>스냅텍스트</h1><div class="sub" id="status">폰에서 "PC로"를 누르면 여기에 바로 나타나요.</div>
+<div id="login" style="display:none" class="card">폰 설정 화면에 보이는 8자리 코드를 넣어 주세요. (예: ABCD-EFGH)<br><br>
+<input id="code" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false"> <button onclick="save()">연결</button></div>
 <div id="list"></div>
 <script>
 let code=localStorage.getItem('snaptext-code')||'',last=0,first=true;
@@ -193,8 +181,9 @@ const p=document.createElement('pre');p.textContent=it.text;c.appendChild(m);c.a
 const l=document.getElementById('list');l.insertBefore(c,l.firstChild);
 if(!first){setTimeout(()=>c.classList.remove('new'),4000);}}
 async function poll(){try{const r=await fetch('/api/items?after='+last,{headers:{'X-SnapText-Code':code}});
-if(r.status==401){document.getElementById('login').style.display='block';document.getElementById('status').textContent='코드를 넣어 주세요.';return;}
-document.getElementById('login').style.display='none';document.getElementById('status').textContent='연결됨 · 폰에서 찍으면 여기에 나타나요. 복사 버튼을 누르세요.';
+if(r.status==401){localStorage.removeItem('snaptext-code');document.getElementById('login').style.display='block';document.getElementById('status').textContent='코드를 넣어 주세요.';return;}
+if(r.status==429){document.getElementById('status').textContent='코드가 여러 번 틀려서 잠시 잠겼어요. 조금 뒤에 다시 시도할게요.';setTimeout(poll,10000);return;}
+document.getElementById('login').style.display='none';document.getElementById('status').textContent='연결됨 · 폰에서 "PC로"를 누르면 여기에 나타나요. 복사 버튼을 누르세요.';
 const items=await r.json();items.reverse().forEach(it=>{add(it);last=Math.max(last,it.id);});first=false;}
 catch(e){document.getElementById('status').textContent='폰을 찾을 수 없어요. 폰에서 스냅텍스트를 켜 두고, 같은 Wi-Fi인지 확인해 주세요.';}
 setTimeout(poll,1000);}
@@ -203,16 +192,23 @@ poll();
 """.trimIndent()
 }
 
-/** The 4-digit code the PC page must send; made once per install. */
+/** The pairing code the PC page must send; made once per install, or again on request. */
 object PcCode {
     @Volatile var current: String = ""
         private set
 
     fun load(context: Context) {
         val prefs = context.getSharedPreferences("pc_link", Context.MODE_PRIVATE)
-        current = prefs.getString("code", null) ?: (1000..9999).random().toString().also {
-            prefs.edit().putString("code", it).apply()
-        }
+        val saved = prefs.getString("code", null)
+        // Installs from before kept a 4-digit code; those get a new, longer one.
+        current = if (PcToken.isValid(saved)) saved!! else regenerate(context)
+    }
+
+    fun regenerate(context: Context): String {
+        val code = PcToken.generate()
+        context.getSharedPreferences("pc_link", Context.MODE_PRIVATE).edit().putString("code", code).apply()
+        current = code
+        return code
     }
 }
 
