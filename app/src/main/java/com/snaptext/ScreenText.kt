@@ -36,6 +36,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
 /**
@@ -132,7 +133,13 @@ class ScreenCaptureService : Service() {
     private suspend fun captureOnce(code: Int, data: Intent): Bitmap? {
         val mpm = getSystemService(MediaProjectionManager::class.java)
         val projection: MediaProjection = mpm.getMediaProjection(code, data) ?: return null
-        projection.registerCallback(object : MediaProjection.Callback() {}, main)
+        // Set when the system ends the capture (for example the user stops it), so we stop waiting.
+        var onStopped: (() -> Unit)? = null
+        projection.registerCallback(object : MediaProjection.Callback() {
+            override fun onStop() {
+                onStopped?.invoke()
+            }
+        }, main)
         // Let the permission dialog and the notification shade slide away first.
         delay(450)
         val metrics = screenMetrics()
@@ -141,29 +148,48 @@ class ScreenCaptureService : Service() {
         val reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2)
         var display: VirtualDisplay? = null
         try {
-            return suspendCancellableCoroutine { cont ->
-                reader.setOnImageAvailableListener({ r ->
-                    val image = runCatching { r.acquireLatestImage() }.getOrNull() ?: return@setOnImageAvailableListener
-                    r.setOnImageAvailableListener(null, null)
-                    val bitmap = image.use {
-                        val plane = it.planes[0]
-                        val rowPx = plane.rowStride / plane.pixelStride
-                        val full = Bitmap.createBitmap(rowPx, h, Bitmap.Config.ARGB_8888)
-                        full.copyPixelsFromBuffer(plane.buffer)
-                        if (rowPx == w) full else Bitmap.createBitmap(full, 0, 0, w, h).also { full.recycle() }
-                    }
-                    if (cont.isActive) cont.resume(bitmap)
-                }, main)
-                display = projection.createVirtualDisplay(
-                    "snaptext-screen", w, h, metrics.densityDpi,
-                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.surface, null, main,
-                )
+            // Some screens (secure windows, some devices) never deliver a frame: give up instead of waiting forever.
+            return withTimeoutOrNull(FRAME_TIMEOUT_MS) {
+                suspendCancellableCoroutine<Bitmap?> { cont ->
+                    onStopped = { if (cont.isActive) cont.resume(null) }
+                    reader.setOnImageAvailableListener({ r ->
+                        val image = runCatching { r.acquireLatestImage() }.getOrNull() ?: return@setOnImageAvailableListener
+                        r.setOnImageAvailableListener(null, null)
+                        val bitmap = image.use { toBitmap(it, w, h) }
+                        if (cont.isActive) cont.resume(bitmap)
+                    }, main)
+                    display = projection.createVirtualDisplay(
+                        "snaptext-screen", w, h, metrics.densityDpi,
+                        DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.surface, null, main,
+                    )
+                }
             }
         } finally {
+            onStopped = null
             display?.release()
             reader.close()
             projection.stop()
         }
+    }
+
+    /**
+     * Copies an RGBA frame into a bitmap. Some devices leave out the padding after the last row, so the
+     * buffer can be shorter than rowStride × height; then it is padded before the copy.
+     */
+    private fun toBitmap(image: android.media.Image, w: Int, h: Int): Bitmap {
+        val plane = image.planes[0]
+        val rowPx = plane.rowStride / plane.pixelStride
+        val needed = plane.rowStride * h
+        val src = plane.buffer
+        val buffer = if (src.remaining() >= needed) src else {
+            java.nio.ByteBuffer.allocate(needed).apply {
+                put(src)
+                rewind()
+            }
+        }
+        val full = Bitmap.createBitmap(rowPx, h, Bitmap.Config.ARGB_8888)
+        full.copyPixelsFromBuffer(buffer)
+        return if (rowPx == w) full else Bitmap.createBitmap(full, 0, 0, w, h).also { full.recycle() }
     }
 
     private fun screenMetrics(): DisplayMetrics {
@@ -222,6 +248,7 @@ class ScreenCaptureService : Service() {
         private const val CHANNEL = "screen_text"
         private const val NOTIFICATION_ID = 42
         private const val TAG = "SnapText"
+        private const val FRAME_TIMEOUT_MS = 5_000L
     }
 }
 
