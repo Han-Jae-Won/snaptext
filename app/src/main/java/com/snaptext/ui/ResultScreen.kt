@@ -673,14 +673,18 @@ private fun dragCrop(c: Rect, h: CropHandle, dx: Float, dy: Float, w: Float, hgt
         val ny = (c.top + dy).coerceIn(0f, max(0f, hgt - c.height))
         return Rect(nx, ny, nx + c.width, ny + c.height)
     }
-    var l = c.left
-    var t = c.top
-    var r = c.right
-    var b = c.bottom
-    if (h == CropHandle.LEFT || h == CropHandle.TOP_LEFT || h == CropHandle.BOTTOM_LEFT) l = clamp(l + dx, 0f, r - minSide)
-    if (h == CropHandle.RIGHT || h == CropHandle.TOP_RIGHT || h == CropHandle.BOTTOM_RIGHT) r = clamp(r + dx, l + minSide, w)
-    if (h == CropHandle.TOP || h == CropHandle.TOP_LEFT || h == CropHandle.TOP_RIGHT) t = clamp(t + dy, 0f, b - minSide)
-    if (h == CropHandle.BOTTOM || h == CropHandle.BOTTOM_LEFT || h == CropHandle.BOTTOM_RIGHT) b = clamp(b + dy, t + minSide, hgt)
+    // A frame that started smaller than the minimum is first grown around its centre.
+    val side = min(minSide, min(w, hgt))
+    val gw = max(c.width, side)
+    val gh = max(c.height, side)
+    var l = (c.center.x - gw / 2).coerceIn(0f, w - gw)
+    var t = (c.center.y - gh / 2).coerceIn(0f, hgt - gh)
+    var r = l + gw
+    var b = t + gh
+    if (h == CropHandle.LEFT || h == CropHandle.TOP_LEFT || h == CropHandle.BOTTOM_LEFT) l = clamp(l + dx, 0f, r - side)
+    if (h == CropHandle.RIGHT || h == CropHandle.TOP_RIGHT || h == CropHandle.BOTTOM_RIGHT) r = clamp(r + dx, l + side, w)
+    if (h == CropHandle.TOP || h == CropHandle.TOP_LEFT || h == CropHandle.TOP_RIGHT) t = clamp(t + dy, 0f, b - side)
+    if (h == CropHandle.BOTTOM || h == CropHandle.BOTTOM_LEFT || h == CropHandle.BOTTOM_RIGHT) b = clamp(b + dy, t + side, hgt)
     return Rect(l, t, r, b)
 }
 
