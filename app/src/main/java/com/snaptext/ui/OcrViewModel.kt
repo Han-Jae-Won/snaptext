@@ -32,6 +32,9 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.withContext
 import kotlin.math.max
 
@@ -122,8 +125,11 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
     /** Asks the camera to take an automatic shot again (the last one was blurry). */
     private val _retake = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val retake: SharedFlow<Unit> = _retake
-    private var autoRetried = false
+    private val autoRetried = AtomicBoolean(false)
     private class RetakeSignal : Exception()
+
+    /** At most two photos are read at once; each one holds large copies of the photo while it is read. */
+    private val ocrSlots = Semaphore(MAX_PARALLEL_OCR)
 
     /** In quick or batch modes OCR runs in the background, so the camera stays free for the next shot. */
     private val runsInBackground get() = _batchMode.value || settings.value.output != OutputMode.RESULT
@@ -150,6 +156,11 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun process(bitmap: Bitmap, fromCamera: Boolean = true, auto: Boolean = false) {
+        // Background modes don't block the shutter, so cap the queue: full-size photos can run the phone out of memory.
+        if (runsInBackground && _pending.value >= MAX_PENDING) {
+            toast("앞의 사진을 읽는 중이에요. 잠시 뒤에 찍어 주세요.")
+            return
+        }
         if (_batchMode.value) {
             _pending.update { it + 1 }
             viewModelScope.launch {
@@ -297,13 +308,10 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
      */
     private suspend fun recognize(bitmap: Bitmap, waitForSave: Boolean = false, auto: Boolean = false): OcrUiState.Done {
         val s = settings.value
-        val result = MlKitOcr.recognize(bitmap, s.language, s.mergeParagraphs)
+        val result = ocrSlots.withPermit { MlKitOcr.recognize(bitmap, s.language, s.mergeParagraphs) }
         // Auto capture: a shaken shot is quietly thrown away and taken again (once).
-        if (auto && result.blurry && !autoRetried) {
-            autoRetried = true
-            throw RetakeSignal()
-        }
-        autoRetried = false
+        if (auto && result.blurry && autoRetried.compareAndSet(false, true)) throw RetakeSignal()
+        autoRetried.set(false)
         // Only numbers in the log: the text itself can hold account or ID numbers.
         Log.i(TAG, "OCR ${result.elapsedMs}ms boxes=${result.boxCount} size=${result.imageWidth}x${result.imageHeight} chars=${result.text.length}")
         if (result.text.isBlank()) return OcrUiState.Done(result, bitmap, null, s.language)
@@ -393,6 +401,9 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
 
     private companion object {
         const val TAG = "SnapText"
+        const val MAX_PARALLEL_OCR = 2
+        /** Shots waiting or being read in the background before the shutter says to wait. */
+        const val MAX_PENDING = 3
         const val MAX_IMPORT_SIDE = 4096
     }
 }
