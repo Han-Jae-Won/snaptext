@@ -6,8 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Read-only by default; only the publish job below may write (it makes the release).
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -36,10 +37,21 @@ jobs:
           name: snaptext-debug-apk
           path: snaptext-debug.apk
 
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: snaptext-debug-apk
+
       - name: Publish to "latest-debug" release
-        if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           gh release delete latest-debug --yes --cleanup-tag || true
           gh release create latest-debug snaptext-debug.apk \
