@@ -88,12 +88,16 @@ class MainActivity : ComponentActivity() {
     private fun handleIntent(intent: Intent?) {
         when (intent?.action) {
             Intent.ACTION_SEND -> {
-                val uri = if (Build.VERSION.SDK_INT >= 33) {
+                val uri: Uri? = if (Build.VERSION.SDK_INT >= 33) {
                     intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
                 } else {
                     @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_STREAM)
                 }
-                if (uri != null) IncomingImage.uri.value = uri
+                // Only content:// from another app's provider; a file:// path or our own provider could
+                // make this app open its own private files on another app's behalf.
+                if (uri != null && uri.scheme == "content" && uri.authority != "$packageName.fileprovider") {
+                    IncomingImage.uri.value = uri
+                }
             }
             LaunchAction.ACTION_SCAN,
             LaunchAction.ACTION_QUICK_COPY,
