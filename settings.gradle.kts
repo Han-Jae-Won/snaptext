@@ -12,7 +12,7 @@ dependencyResolutionManagement {
         mavenCentral()
         // KOMORAN (Korean morphological analyser, Apache-2.0) is published on JitPack only.
         maven("https://jitpack.io") {
-            content { includeGroup("com.github.shin285") }
+            content { includeGroupByRegex("com\\.github\\.(shin285|shineware)") }
         }
     }
 }
