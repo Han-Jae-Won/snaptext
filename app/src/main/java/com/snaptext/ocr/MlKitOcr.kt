@@ -11,9 +11,9 @@ import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.coroutines.suspendCoroutine
 import kotlin.math.min
 
 /** Lightweight live-preview detection result in upright image coordinates. */
@@ -138,11 +138,20 @@ object MlKitOcr {
         }
     }
 
+    /**
+     * One ML Kit pass. ML Kit can't be stopped midway and keeps using [bitmap] until it finishes, so a
+     * cancelled read still waits for it: callers recycle the bitmap as soon as this returns or throws.
+     */
     private suspend fun read(bitmap: Bitmap, client: TextRecognizer): List<OcrPiece> {
-        val text = suspendCancellableCoroutine { cont ->
-            client.process(InputImage.fromBitmap(bitmap, 0))
-                .addOnSuccessListener { cont.resume(it) }
-                .addOnFailureListener { cont.resumeWithException(it) }
+        val text = try {
+            suspendCoroutine { cont ->
+                client.process(InputImage.fromBitmap(bitmap, 0))
+                    .addOnSuccessListener { cont.resume(it) }
+                    .addOnFailureListener { cont.resumeWithException(it) }
+            }
+        } finally {
+            // Cancelled meanwhile: report the cancel, not the text or an ML Kit error.
+            currentCoroutineContext().ensureActive()
         }
         return text.textBlocks.flatMap { it.lines }.mapNotNull { line ->
             val pts = line.cornerPoints ?: return@mapNotNull null
@@ -224,6 +233,8 @@ object MlKitOcr {
             } finally {
                 if (!big.isRecycled) big.recycle()
             }
+            // runCatching above also catches a cancel; don't carry on with a result nobody wants.
+            currentCoroutineContext().ensureActive()
             if (again.isEmpty()) continue
             val text = again.sortedBy { it.box.minX + it.box.centerY * 1000f }.joinToString(" ") { it.text }
             val scored = again.filter { it.box.score > 0f }
