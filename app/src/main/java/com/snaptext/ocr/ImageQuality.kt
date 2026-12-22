@@ -96,6 +96,29 @@ internal object ImageQuality {
         return out
     }
 
+    /** Like [scaledBy], but shrinks in halves so thin strokes such as # aren't lost to aliasing. */
+    fun scaledSmooth(src: Bitmap, f: Float): Bitmap {
+        var cur = src
+        var left = f
+        while (left < 0.5f) {
+            val half = scaledBy(cur, 0.5f)
+            if (cur !== src) cur.recycle()
+            cur = half
+            left *= 2f
+        }
+        val out = scaledBy(cur, left)
+        if (cur !== src && cur !== out) cur.recycle()
+        return out
+    }
+
+    /** Slightly blurred copy (down to 60% and back up). */
+    fun softened(src: Bitmap): Bitmap {
+        val small = scaledBy(src, 0.6f)
+        val out = Bitmap.createScaledBitmap(small, src.width, src.height, true)
+        if (small !== src && small !== out) small.recycle()
+        return out
+    }
+
     /** Sharpness below this (at 640px) means the shot is shaken or out of focus. */
     const val BLURRY_VARIANCE = 30f
     const val SOFT_VARIANCE = 70f

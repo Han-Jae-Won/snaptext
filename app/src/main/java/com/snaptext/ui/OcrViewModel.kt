@@ -49,6 +49,8 @@ sealed interface OcrUiState {
         val historyId: Long?,
         val language: OcrLanguage,
         val reRecognizing: Boolean = false,
+        /** Read with "# 태그만" on: the result opens showing only the tags. */
+        val tagsOnly: Boolean = false,
     ) : OcrUiState
     data class BatchDone(val pages: List<PdfSourcePage>, val combinedText: String) : OcrUiState {
         val pageCount: Int get() = pages.size
@@ -173,7 +175,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
             _pending.update { it + 1 }
             viewModelScope.launch {
                 try {
-                    val done = recognize(bitmap, waitForSave = true, auto = auto)
+                    val done = recognize(bitmap, tagsOnly, waitForSave = true, auto = auto)
                     val text = outputText(done.result, tagsOnly)
                     if (text.isBlank()) {
                         toast(nothingFound(done.result))
@@ -219,7 +221,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
             _pending.update { it + 1 }
             viewModelScope.launch {
                 try {
-                    val done = recognize(bitmap, auto = auto)
+                    val done = recognize(bitmap, tagsOnly, auto = auto)
                     runCatching { deliverQuick(done, tagsOnly) }.onFailure {
                         Log.e(TAG, "deliver failed", it)
                         toast("복사/보내기 실패: ${it.javaClass.simpleName} ${it.message.orEmpty()}")
@@ -241,7 +243,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         foreground?.cancel()
         foreground = viewModelScope.launch {
             _state.value = try {
-                recognize(bitmap, auto = auto)
+                recognize(bitmap, tagsOnly, auto = auto)
             } catch (e: RetakeSignal) {
                 _retake.tryEmit(Unit)
                 OcrUiState.Idle
@@ -254,20 +256,20 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Re-runs OCR on the current result photo with another language model. */
-    fun reRecognize(lang: OcrLanguage) {
+    /** Re-runs OCR on the current result photo with another language model, or to look for # tags. */
+    fun reRecognize(lang: OcrLanguage, tagsOnly: Boolean) {
         val current = _state.value as? OcrUiState.Done ?: return
         if (current.reRecognizing) return
         _state.value = current.copy(reRecognizing = true)
         foreground?.cancel()
         foreground = viewModelScope.launch {
             try {
-                val result = MlKitOcr.recognize(current.photo, lang, settings.value.mergeParagraphs)
+                val result = MlKitOcr.recognize(current.photo, lang, settings.value.mergeParagraphs, findTags = tagsOnly)
                 if (current.historyId != null && result.text.isNotBlank()) {
                     withContext(historyIo) { history.updateText(current.historyId, result.text) }
                     refreshHistory()
                 }
-                _state.value = current.copy(result = result, language = lang, reRecognizing = false)
+                _state.value = current.copy(result = result, language = lang, reRecognizing = false, tagsOnly = tagsOnly)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -291,8 +293,9 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
                     OcrUiState.Error("저장된 사진을 열 수 없어요.")
                 } else {
                     val lang = settings.value.language
-                    val result = MlKitOcr.recognize(bitmap, lang, settings.value.mergeParagraphs)
-                    OcrUiState.Done(result, bitmap, item.id, lang)
+                    val tagsOnly = settings.value.tagsOnly
+                    val result = MlKitOcr.recognize(bitmap, lang, settings.value.mergeParagraphs, findTags = tagsOnly)
+                    OcrUiState.Done(result, bitmap, item.id, lang, tagsOnly = tagsOnly)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -314,22 +317,27 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
      * Runs OCR and saves the shot to history. The result is returned as soon as the text is read;
      * the photo is written in the background unless [waitForSave] (batch pages need the file for the PDF).
      */
-    private suspend fun recognize(bitmap: Bitmap, waitForSave: Boolean = false, auto: Boolean = false): OcrUiState.Done {
+    private suspend fun recognize(
+        bitmap: Bitmap,
+        tagsOnly: Boolean,
+        waitForSave: Boolean = false,
+        auto: Boolean = false,
+    ): OcrUiState.Done {
         val s = settings.value
-        val result = ocrSlots.withPermit { MlKitOcr.recognize(bitmap, s.language, s.mergeParagraphs) }
+        val result = ocrSlots.withPermit { MlKitOcr.recognize(bitmap, s.language, s.mergeParagraphs, findTags = tagsOnly) }
         // Auto capture: a shaken shot is quietly thrown away and taken again (once).
         if (auto && result.blurry && autoRetried.compareAndSet(false, true)) throw RetakeSignal()
         autoRetried.set(false)
         // Only numbers in the log: the text itself can hold account or ID numbers.
         Log.i(TAG, "OCR ${result.elapsedMs}ms boxes=${result.boxCount} size=${result.imageWidth}x${result.imageHeight} chars=${result.text.length}")
-        if (result.text.isBlank()) return OcrUiState.Done(result, bitmap, null, s.language)
+        if (result.text.isBlank()) return OcrUiState.Done(result, bitmap, null, s.language, tagsOnly = tagsOnly)
         val id = history.newId()
         val save = viewModelScope.launch(historyIo) {
             runCatching { history.save(id, bitmap, result.text) }.onFailure { Log.e(TAG, "History save failed", it) }
             _historyItems.value = history.list()
         }
         if (waitForSave) save.join()
-        return OcrUiState.Done(result, bitmap, id, s.language)
+        return OcrUiState.Done(result, bitmap, id, s.language, tagsOnly = tagsOnly)
     }
 
     private fun outputText(result: OcrResult, tagsOnly: Boolean) =

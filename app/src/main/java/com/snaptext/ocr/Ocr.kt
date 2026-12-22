@@ -15,7 +15,10 @@ enum class OcrLanguage {
 }
 
 /** One detected text line with its location in the source image. */
-data class OcrPiece(val box: TextBox, val text: String)
+data class OcrPiece(val box: TextBox, val text: String, val words: List<OcrWord> = emptyList())
+
+/** One space-separated word of a line, with its own box. */
+data class OcrWord(val box: TextBox, val text: String)
 
 data class OcrResult(
     val text: String,
@@ -363,8 +366,12 @@ fun medianLineHeight(pieces: List<OcrPiece>): Float = median(pieces.map { it.box
 
 /** Scales every box by [f] (to map a pass on a resized image back to the original). */
 fun List<OcrPiece>.scaled(f: Float): List<OcrPiece> = if (f == 1f) this else map { p ->
-    OcrPiece(TextBox(p.box.corners.map { Pt(it.x * f, it.y * f) }, p.box.score), p.text)
+    OcrPiece(p.box.scaled(f), p.text, p.words.map { OcrWord(it.box.scaled(f), it.text) })
 }
+
+internal fun TextBox.shifted(dx: Float, dy: Float) = TextBox(corners.map { Pt(it.x + dx, it.y + dy) }, score)
+
+private fun TextBox.scaled(f: Float) = TextBox(corners.map { Pt(it.x * f, it.y * f) }, score)
 
 /**
  * The host to show for a link read from a QR code, or null when it isn't a plain http(s) address
