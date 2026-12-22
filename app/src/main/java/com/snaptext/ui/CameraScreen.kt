@@ -51,6 +51,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -86,6 +87,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
@@ -93,6 +95,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -484,6 +487,23 @@ private fun CameraContent(
                                 .padding(horizontal = 10.dp, vertical = 4.dp),
                         )
                     }
+                    // "사진 공유" reads no text, so the tag switch has nothing to do there.
+                    if (hasPermission && currentMode != CaptureMode.PHOTO) {
+                        val on = settings.tagsOnly
+                        Text(
+                            "# 태그만",
+                            color = if (on) Color.Black else Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
+                            modifier = Modifier.clip(RoundedCornerShape(16.dp))
+                                .background(if (on) Color(0xFFFFD54F) else Color(0x88000000))
+                                .toggleable(value = on, role = Role.Switch) { checked ->
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    vm.updateSettings { it.copy(tagsOnly = checked) }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    }
                     IconButton(onClick = { showSettings = true }) {
                         Icon(Icons.Filled.Settings, contentDescription = "설정", tint = Color.White)
                     }
@@ -648,6 +668,7 @@ private fun CameraContent(
                 ResultScreen(
                     s = s,
                     initialMergeParagraphs = settings.mergeParagraphs,
+                    initialTagsOnly = settings.tagsOnly,
                     geminiApiKey = settings.geminiApiKey,
                     onRetake = vm::reset,
                     onReRecognize = vm::reRecognize,
