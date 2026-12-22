@@ -107,11 +107,17 @@ fun HistoryScreen(
     }
     fun pickedText() = items.filter { it.id in picked }.mapNotNull { texts[it.id]?.takeIf(String::isNotBlank) }
         .joinToString("\n\n")
+    var query by remember { mutableStateOf("") }
+    val shown = if (query.isBlank()) items else items.filter { texts[it.id]?.contains(query.trim(), ignoreCase = true) == true }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).statusBarsPadding().navigationBarsPadding()) {
         if (picking) {
+            val allPicked = shown.isNotEmpty() && shown.all { it.id in picked }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { picked = emptySet() }) { Icon(Icons.Filled.Close, contentDescription = "선택 취소") }
                 Text("${picked.size}개 선택", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                TextButton(onClick = {
+                    picked = if (allPicked) emptySet() else shown.map { it.id }.toSet()
+                }) { Text(if (allPicked) "해제" else "전체") }
                 IconButton(onClick = {
                     ShareHelper.copyToClipboard(context, pickedText(), "${picked.size}개 기록을 복사했어요.")
                     picked = emptySet()
@@ -132,18 +138,23 @@ fun HistoryScreen(
                 Text("최근 기록", style = MaterialTheme.typography.titleLarge)
             }
         }
-        var query by remember { mutableStateOf("") }
         if (items.isNotEmpty()) {
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
                 placeholder = { Text("기록에서 글자 찾기") },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                trailingIcon = if (query.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(Icons.Filled.Close, contentDescription = "검색어 지우기")
+                        }
+                    }
+                } else null,
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
             )
         }
-        val shown = if (query.isBlank()) items else items.filter { texts[it.id]?.contains(query.trim(), ignoreCase = true) == true }
         if (items.isEmpty()) {
             Box(Modifier.fillMaxSize()) {
                 Text("아직 기록이 없어요. 찍으면 사진과 글자가 여기에 함께 저장돼요.", modifier = Modifier.align(Alignment.Center).padding(24.dp))

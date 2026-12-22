@@ -82,7 +82,16 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         PcServer.onIdleStop = { updateSettings { it.copy(pcServer = false) } }
         // Keep the PC page server in step with the setting.
         viewModelScope.launch {
-            settings.collect { if (it.pcServer) PcServer.start() else PcServer.stop() }
+            settings.collect {
+                if (it.pcServer) {
+                    if (!PcServer.start()) {
+                        updateSettings { cur -> cur.copy(pcServer = false) }
+                        toast("PC 연결 서버를 시작하지 못했어요.")
+                    }
+                } else {
+                    PcServer.stop()
+                }
+            }
         }
     }
 
@@ -99,8 +108,12 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         val s = settings.value
         when (s.pcMethod) {
             PcMethod.BROWSER -> {
+                if (!PcServer.start()) {
+                    updateSettings { it.copy(pcServer = false) }
+                    toast("PC 연결 서버를 시작하지 못했어요.")
+                    return
+                }
                 if (!s.pcServer) updateSettings { it.copy(pcServer = true) }
-                PcServer.start()
                 PcServer.send(text)
                 val address = PcServer.address(app)
                 if (PcServer.pcConnected) toast("PC로 보냈어요.")
@@ -166,6 +179,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
     fun process(bitmap: Bitmap, fromCamera: Boolean = true, auto: Boolean = false) {
         // Background modes don't block the shutter, so cap the queue: full-size photos can run the phone out of memory.
         if (runsInBackground && _pending.value >= MAX_PENDING) {
+            if (!bitmap.isRecycled) bitmap.recycle()
             toast("앞의 사진을 읽는 중이에요. 잠시 뒤에 찍어 주세요.")
             return
         }
@@ -212,6 +226,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
                     Log.e(TAG, "Photo share failed", e)
                     toast("사진 공유 실패: ${e.message ?: e.javaClass.simpleName}")
                 } finally {
+                    if (!bitmap.isRecycled) bitmap.recycle()
                     _pending.update { it - 1 }
                 }
             }
@@ -333,11 +348,23 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         if (result.text.isBlank()) return OcrUiState.Done(result, bitmap, null, s.language, tagsOnly = tagsOnly)
         val id = history.newId()
         val save = viewModelScope.launch(historyIo) {
-            runCatching { history.save(id, bitmap, result.text) }.onFailure { Log.e(TAG, "History save failed", it) }
-            _historyItems.value = history.list()
+            try {
+                runCatching { history.save(id, bitmap, result.text) }.onFailure { Log.e(TAG, "History save failed", it) }
+                _historyItems.value = history.list()
+            } finally {
+                pendingSaves.remove(id)
+            }
         }
+        pendingSaves[id] = save
         if (waitForSave) save.join()
         return OcrUiState.Done(result, bitmap, id, s.language, tagsOnly = tagsOnly)
+    }
+
+    private val pendingSaves = java.util.concurrent.ConcurrentHashMap<Long, Job>()
+
+    /** Waits until the background history photo write for [id] has finished (e.g. before PDF export). */
+    suspend fun awaitHistorySave(id: Long?) {
+        if (id != null) pendingSaves[id]?.join()
     }
 
     private fun outputText(result: OcrResult, tagsOnly: Boolean) =
@@ -411,7 +438,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun refreshHistory() {
-        viewModelScope.launch(Dispatchers.IO) { _historyItems.value = history.list() }
+        viewModelScope.launch(historyIo) { _historyItems.value = history.list() }
     }
 
     fun onError(message: String) {

@@ -118,7 +118,11 @@ class ScreenCaptureService : Service() {
                 if (bitmap == null) {
                     toast("화면을 가져오지 못했어요.")
                 } else {
-                    readAndCopy(bitmap)
+                    try {
+                        readAndCopy(bitmap)
+                    } finally {
+                        if (!bitmap.isRecycled) bitmap.recycle()
+                    }
                 }
             } catch (t: Throwable) {
                 Log.e(TAG, "Screen text failed", t)

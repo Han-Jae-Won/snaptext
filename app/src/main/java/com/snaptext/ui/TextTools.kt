@@ -69,30 +69,34 @@ suspend fun <T> Task<T>.await(): T = suspendCancellableCoroutine { cont ->
 
 /** Reads text aloud with the phone's built-in text-to-speech (works offline). */
 class Speaker(context: Context) {
+    private val appContext = context.applicationContext
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
     var speaking by mutableStateOf(false)
         private set
     private var ready = false
     private var pending: String? = null
-    private val tts: TextToSpeech = TextToSpeech(context.applicationContext) { status ->
-        ready = status == TextToSpeech.SUCCESS
-        if (!ready) {
-            Toast.makeText(context.applicationContext, "이 폰에서 읽어주기를 쓸 수 없어요.", Toast.LENGTH_SHORT).show()
-            speaking = false
-        } else {
-            pending?.let { speakNow(it) }
+    private val tts: TextToSpeech = TextToSpeech(appContext) { status ->
+        main.post {
+            ready = status == TextToSpeech.SUCCESS
+            if (!ready) {
+                Toast.makeText(appContext, "이 폰에서 읽어주기를 쓸 수 없어요.", Toast.LENGTH_SHORT).show()
+                speaking = false
+            } else {
+                pending?.let { speakNow(it) }
+            }
+            pending = null
         }
-        pending = null
     }
 
     init {
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) = Unit
             override fun onDone(utteranceId: String?) {
-                if (utteranceId == LAST) speaking = false
+                if (utteranceId == LAST) main.post { speaking = false }
             }
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) {
-                speaking = false
+                main.post { speaking = false }
             }
         })
     }

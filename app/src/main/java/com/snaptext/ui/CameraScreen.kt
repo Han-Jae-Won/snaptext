@@ -318,14 +318,25 @@ private fun CameraContent(
             text = {
                 Column {
                     if (g.address != null) {
+                        val displayCode = com.snaptext.PcToken.display(g.code)
                         Text("PC 브라우저 주소창에 입력:", fontSize = 14.sp)
-                        Spacer(Modifier.height(6.dp))
-                        Text(g.address, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(4.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(g.address, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { ShareHelper.copyToClipboard(context, g.address, "주소를 복사했어요.") }) {
+                                Text("복사")
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
                         Text("코드", fontSize = 14.sp)
-                        Spacer(Modifier.height(6.dp))
-                        Text(com.snaptext.PcToken.display(g.code), fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(4.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(displayCode, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { ShareHelper.copyToClipboard(context, displayCode, "코드를 복사했어요.") }) {
+                                Text("복사")
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
                         Text("폰과 PC가 같은 Wi-Fi여야 해요. 보낸 글은 그 페이지에 나타나요.", fontSize = 13.sp)
                     } else {
                         Text("폰과 PC를 같은 Wi-Fi에 연결한 뒤 다시 눌러 주세요.", fontSize = 14.sp)
@@ -439,6 +450,7 @@ private fun CameraContent(
                 torchAllowed = cameraVisible,
                 exposureIndex = exposureIndex,
                 liveScanActive = liveScanActive,
+                liveScanIntervalMs = if (settings.autoCapture) LIVE_SCAN_INTERVAL_AUTO_MS else LIVE_SCAN_INTERVAL_PREVIEW_MS,
                 language = settings.language,
                 liveScan = liveScan,
                 onLiveScan = { liveScan = it },
@@ -698,6 +710,7 @@ private fun CameraContent(
                     onRetake = vm::reset,
                     onReRecognize = vm::reRecognize,
                     onTextUsed = { vm.updateHistoryText(s.historyId, it) },
+                    onAwaitHistorySave = { vm.awaitHistorySave(s.historyId) },
                     onSendToPc = vm::sendToPc,
                     returnAfterSend = settings.returnAfterSend,
                 )
@@ -757,6 +770,7 @@ private fun CameraPreviewLayer(
     torchAllowed: Boolean,
     exposureIndex: Int,
     liveScanActive: Boolean,
+    liveScanIntervalMs: Long,
     language: OcrLanguage,
     liveScan: LiveScanResult?,
     onLiveScan: (LiveScanResult?) -> Unit,
@@ -771,6 +785,7 @@ private fun CameraPreviewLayer(
     val focusAnim = remember { Animatable(0f) }
 
     val latestLang by rememberUpdatedState(language)
+    val latestIntervalMs by rememberUpdatedState(liveScanIntervalMs)
     val latestOnLiveScan by rememberUpdatedState(onLiveScan)
     val latestOnExposureRange by rememberUpdatedState(onExposureRangeChanged)
     val latestTorchOn by rememberUpdatedState(torchAllowed && lightMode == LightMode.TORCH)
@@ -842,7 +857,7 @@ private fun CameraPreviewLayer(
             val lastRunMs = AtomicLong(0L)
             controller.setImageAnalysisAnalyzer(analysisExecutor) { image ->
                 val now = SystemClock.elapsedRealtime()
-                if (now - lastRunMs.get() < LIVE_SCAN_INTERVAL_MS || !busy.compareAndSet(false, true)) {
+                if (now - lastRunMs.get() < latestIntervalMs || !busy.compareAndSet(false, true)) {
                     image.close()
                     return@setImageAnalysisAnalyzer
                 }
@@ -907,7 +922,8 @@ private fun CameraPreviewLayer(
     }
 }
 
-private const val LIVE_SCAN_INTERVAL_MS = 450L
+private const val LIVE_SCAN_INTERVAL_AUTO_MS = 450L
+private const val LIVE_SCAN_INTERVAL_PREVIEW_MS = 750L
 
 @Composable
 private fun Onboarding(onDone: () -> Unit) {
