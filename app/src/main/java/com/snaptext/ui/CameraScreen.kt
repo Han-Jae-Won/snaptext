@@ -174,6 +174,7 @@ private fun CameraContent(
     val pending by vm.pending.collectAsStateWithLifecycle()
     val batchMode by vm.batchMode.collectAsStateWithLifecycle()
     val batchPages by vm.batchPages.collectAsStateWithLifecycle()
+    val pcGuide by vm.pcGuide.collectAsStateWithLifecycle()
 
     var lightMode by remember { mutableStateOf(LightMode.OFF) }
     var showExposure by remember { mutableStateOf(false) }
@@ -308,6 +309,31 @@ private fun CameraContent(
             kotlinx.coroutines.delay(3000)
             shownCode = null
         }
+    }
+    // "PC로" with no PC page open yet: the address and code stay up until closed.
+    pcGuide?.let { g ->
+        AlertDialog(
+            onDismissRequest = vm::dismissPcGuide,
+            title = { Text(if (g.address != null) "PC에서 이 주소를 열어 주세요" else "Wi-Fi에 연결해 주세요") },
+            text = {
+                Column {
+                    if (g.address != null) {
+                        Text("PC 브라우저 주소창에 입력:", fontSize = 14.sp)
+                        Spacer(Modifier.height(6.dp))
+                        Text(g.address, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(12.dp))
+                        Text("코드", fontSize = 14.sp)
+                        Spacer(Modifier.height(6.dp))
+                        Text(com.snaptext.PcToken.display(g.code), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(12.dp))
+                        Text("폰과 PC가 같은 Wi-Fi여야 해요. 보낸 글은 그 페이지에 나타나요.", fontSize = 13.sp)
+                    } else {
+                        Text("폰과 PC를 같은 Wi-Fi에 연결한 뒤 다시 눌러 주세요.", fontSize = 14.sp)
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = vm::dismissPcGuide) { Text("닫기") } },
+        )
     }
     // A QR link opens only after the full address is shown and confirmed.
     var confirmUrl by remember { mutableStateOf<String?>(null) }
