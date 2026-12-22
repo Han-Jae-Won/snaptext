@@ -694,7 +694,6 @@ private fun CameraContent(
                 ResultScreen(
                     s = s,
                     initialMergeParagraphs = settings.mergeParagraphs,
-                    initialTagsOnly = settings.tagsOnly,
                     geminiApiKey = settings.geminiApiKey,
                     onRetake = vm::reset,
                     onReRecognize = vm::reRecognize,

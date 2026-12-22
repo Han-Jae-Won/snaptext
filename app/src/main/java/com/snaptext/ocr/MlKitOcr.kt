@@ -12,6 +12,7 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.math.min
 
 /** Lightweight live-preview detection result in upright image coordinates. */
 data class LiveScanResult(
@@ -46,8 +47,14 @@ object MlKitOcr {
      * (dark or washed-out pages) or a half-size copy (moiré on photographed screens); lines without
      * Hangul are compared with the Latin-only engine; low-confidence lines are cropped, enlarged
      * and read again; digit look-alikes inside numbers are fixed. Boxes come back in [src] pixels.
+     * With [findTags], the page is also read at several sizes and the readings vote on each #tag.
      */
-    suspend fun recognize(src: Bitmap, lang: OcrLanguage, mergeParagraphs: Boolean = true): OcrResult {
+    suspend fun recognize(
+        src: Bitmap,
+        lang: OcrLanguage,
+        mergeParagraphs: Boolean = true,
+        findTags: Boolean = false,
+    ): OcrResult {
         val t0 = SystemClock.elapsedRealtime()
         val client = if (lang == OcrLanguage.ENGLISH) latin else korean
         val stats = ImageQuality.stats(src)
@@ -92,7 +99,10 @@ object MlKitOcr {
         pieces = retryWeakLines(work, pieces, client)
 
         // 4. Digit look-alikes inside numbers.
-        pieces = pieces.map { OcrPiece(it.box, fixDigits(it.text)) }
+        pieces = pieces.map { it.copy(text = fixDigits(it.text)) }
+
+        // "# 태그만": one reading often loses a # or misreads a tag, so several readings vote.
+        if (findTags) pieces = voteTags(pieces, tagReadings(work, pieces, client))
 
         val back = src.width.toFloat() / work.width
         pieces = pieces.scaled(back)
@@ -121,8 +131,49 @@ object MlKitOcr {
         return text.textBlocks.flatMap { it.lines }.mapNotNull { line ->
             val pts = line.cornerPoints ?: return@mapNotNull null
             if (pts.size != 4 || line.text.isBlank()) return@mapNotNull null
-            OcrPiece(TextBox(pts.map { Pt(it.x.toFloat(), it.y.toFloat()) }, line.confidence), line.text)
+            val words = line.elements.mapNotNull { e ->
+                val c = e.cornerPoints?.takeIf { it.size == 4 } ?: return@mapNotNull null
+                OcrWord(TextBox(c.map { Pt(it.x.toFloat(), it.y.toFloat()) }, e.confidence), e.text)
+            }
+            OcrPiece(TextBox(pts.map { Pt(it.x.toFloat(), it.y.toFloat()) }, line.confidence), line.text, words)
         }
+    }
+
+    /**
+     * Reads the page again with its text brought to a few small sizes, sharp and slightly softened
+     * (which hides the pixel grid of a photographed screen). Two quick looks at the whole page
+     * find where the tags are; only that part is read the remaining times.
+     */
+    private suspend fun tagReadings(work: Bitmap, pieces: List<OcrPiece>, client: TextRecognizer): List<List<OcrWord>> {
+        val h = medianLineHeight(pieces)
+        if (h <= 0f) return emptyList()
+
+        suspend fun readAt(src: Bitmap, lineHeight: Float, soft: Boolean): List<OcrPiece> {
+            val f = min(lineHeight / h, 1.5f)
+            val sized = ImageQuality.scaledSmooth(src, f)
+            val input = if (soft) ImageQuality.softened(sized) else sized
+            val found = read(input, client).scaled(1f / f)
+            if (input !== sized) input.recycle()
+            if (sized !== src) sized.recycle()
+            return found
+        }
+
+        val whole = listOf(readAt(work, 26f, soft = false), readAt(work, 30f, soft = true))
+        val tagged = (whole.flatten() + pieces).filter { '#' in it.text }
+        val readings = whole.map { page -> page.flatMap { it.words } }.toMutableList()
+        if (tagged.isEmpty()) return readings
+
+        val left = (tagged.minOf { it.box.minX } - 2f * h).toInt().coerceIn(0, work.width - 1)
+        val top = (tagged.minOf { it.box.minY } - 1.5f * h).toInt().coerceIn(0, work.height - 1)
+        val right = (tagged.maxOf { it.box.maxX } + 2f * h).toInt().coerceIn(left + 1, work.width)
+        val bottom = (tagged.maxOf { it.box.maxY } + 1.5f * h).toInt().coerceIn(top + 1, work.height)
+        val part = Bitmap.createBitmap(work, left, top, right - left, bottom - top)
+        for ((lineHeight, soft) in listOf(22f to false, 22f to true, 26f to true, 30f to false)) {
+            readings += readAt(part, lineHeight, soft).flatMap { it.words }
+                .map { OcrWord(it.box.shifted(left.toFloat(), top.toFloat()), it.text) }
+        }
+        if (part !== work) part.recycle()
+        return readings
     }
 
     /** Re-reads up to [MAX_RETRIES] low-confidence lines from an enlarged crop; keeps the better text. */

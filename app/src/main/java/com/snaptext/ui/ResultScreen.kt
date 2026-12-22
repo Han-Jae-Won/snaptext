@@ -107,16 +107,16 @@ import kotlin.math.min
 fun ResultScreen(
     s: OcrUiState.Done,
     initialMergeParagraphs: Boolean,
-    initialTagsOnly: Boolean,
     geminiApiKey: String,
     onRetake: () -> Unit,
-    onReRecognize: (OcrLanguage) -> Unit,
+    onReRecognize: (language: OcrLanguage, tagsOnly: Boolean) -> Unit,
     onTextUsed: (String) -> Unit,
     onSendToPc: (String) -> Unit = {},
     returnAfterSend: Boolean = false,
 ) {
     val context = LocalContext.current
     val r = s.result
+    val initialTagsOnly = s.tagsOnly
     val pieces = r.pieces
     var mergeParagraphs by remember(r) { mutableStateOf(initialMergeParagraphs) }
     var selected by remember(r) { mutableStateOf(pieces.indices.toSet()) }
@@ -148,6 +148,11 @@ fun ResultScreen(
         text = if (tagsOnly) HashTags.join(full) else full
     }
     fun showTags(on: Boolean) {
+        // The first time, the photo is read again more carefully: a plain reading often misses a #.
+        if (on && !s.tagsOnly) {
+            onReRecognize(s.language, true)
+            return
+        }
         tagsOnly = on
         recompute(selected, mergeParagraphs)
     }
@@ -352,7 +357,7 @@ fun ResultScreen(
                             text = { Text(nextLangLabel) },
                             enabled = !s.reRecognizing,
                             leadingIcon = { Icon(Icons.Filled.Translate, contentDescription = null) },
-                            onClick = { showMenu = false; onReRecognize(nextLang) },
+                            onClick = { showMenu = false; onReRecognize(nextLang, tagsOnly) },
                         )
                         if (pieces.isNotEmpty()) {
                             DropdownMenuItem(
@@ -396,6 +401,7 @@ fun ResultScreen(
                             DropdownMenuItem(
                                 text = { Text(if (tagsOnly) "전체 글 보기" else "# 태그만 뽑기") },
                                 leadingIcon = { Icon(Icons.Filled.Tag, contentDescription = null) },
+                                enabled = !s.reRecognizing,
                                 onClick = { showMenu = false; showTags(!tagsOnly) },
                             )
                         }
