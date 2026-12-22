@@ -83,6 +83,12 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** How to open the PC page (address + code), shown until the user closes it. */
+    data class PcGuide(val address: String?, val code: String)
+    private val _pcGuide = MutableStateFlow<PcGuide?>(null)
+    val pcGuide: StateFlow<PcGuide?> = _pcGuide
+    fun dismissPcGuide() { _pcGuide.value = null }
+
     /** The result screen's "PC로" button: sends by the method picked in settings. */
     fun sendToPc(text: String) {
         if (text.isBlank()) return
@@ -94,11 +100,8 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
                 PcServer.start()
                 PcServer.send(text)
                 val address = PcServer.address(app)
-                when {
-                    PcServer.pcConnected -> toast("PC로 보냈어요.")
-                    address != null -> toast("PC 브라우저에서 $address 를 열고, 설정 화면의 코드를 넣으면 보여요.")
-                    else -> toast("Wi-Fi에 연결해야 PC로 보낼 수 있어요.")
-                }
+                if (PcServer.pcConnected) toast("PC로 보냈어요.")
+                else _pcGuide.value = PcGuide(address, PcCode.current)
             }
             PcMethod.EMAIL -> {
                 if (s.myEmail.isBlank()) toast("설정에서 내 메일 주소를 넣어 두면 받는 사람이 자동으로 채워져요.")
