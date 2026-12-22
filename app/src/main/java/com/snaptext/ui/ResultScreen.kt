@@ -111,6 +111,7 @@ fun ResultScreen(
     onRetake: () -> Unit,
     onReRecognize: (language: OcrLanguage, tagsOnly: Boolean) -> Unit,
     onTextUsed: (String) -> Unit,
+    onAwaitHistorySave: suspend () -> Unit = {},
     onSendToPc: (String) -> Unit = {},
     returnAfterSend: Boolean = false,
 ) {
@@ -158,6 +159,10 @@ fun ResultScreen(
     }
     // History keeps the whole text of the photo, so a tag list never replaces it.
     fun textUsed(used: String) { if (!tagsOnly) onTextUsed(used) }
+    fun retake() {
+        if (!tagsOnly && text != initialText && text.isNotBlank()) onTextUsed(text)
+        onRetake()
+    }
 
     val allSelected = pieces.isNotEmpty() && selected.size == pieces.size
     val canReset = text != initialText || !allSelected || tagsOnly != initialTagsOnly || mergeParagraphs != initialMergeParagraphs
@@ -173,11 +178,6 @@ fun ResultScreen(
     val offX = (viewSize.width - r.imageWidth * scale) / 2
     val offY = (viewSize.height - r.imageHeight * scale) / 2
     fun toView(p: Pt) = Offset(offX + p.x * scale, offY + p.y * scale)
-    fun centerOf(i: Int): Offset {
-        val c = pieces[i].box.corners
-        return toView(Pt(c.sumOf { it.x.toDouble() }.toFloat() / 4, c.sumOf { it.y.toDouble() }.toFloat() / 4))
-    }
-    fun toImage(v: Offset) = Offset((v.x - offX) / scale, (v.y - offY) / scale)
     fun centerInImage(i: Int): Offset {
         val c = pieces[i].box.corners
         return Offset(c.sumOf { it.x.toDouble() }.toFloat() / 4, c.sumOf { it.y.toDouble() }.toFloat() / 4)
@@ -461,7 +461,7 @@ fun ResultScreen(
             // With "보낸 뒤 카메라로 돌아가기", each send closes the result so the next shot is one tap away.
             fun sent() { if (returnAfterSend) onRetake() }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedButton(onClick = onRetake, modifier = Modifier.weight(1f), contentPadding = TightButtonPadding) { Text("다시") }
+                OutlinedButton(onClick = { retake() }, modifier = Modifier.weight(1f), contentPadding = TightButtonPadding) { Text("다시") }
                 Button(
                     onClick = { textUsed(text); ShareHelper.copyToClipboard(context, text); sent() },
                     enabled = text.isNotBlank(),
@@ -490,6 +490,7 @@ fun ResultScreen(
             pages = listOf(PdfSourcePage(text = text, photoFile = photoFile)),
             editedText = text,
             textEdited = text != r.text,
+            onAwaitSave = onAwaitHistorySave,
             onDismiss = { showPdfDialog = false },
         )
     }
@@ -609,11 +610,12 @@ private fun PdfExportDialog(
     pages: List<PdfSourcePage>,
     editedText: String,
     textEdited: Boolean,
+    onAwaitSave: suspend () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val hasPhotos = remember(pages) { pages.any { it.photoFile?.exists() == true } }
+    val hasPhotos = remember(pages) { pages.any { it.photoFile != null } }
     var fileName by remember { mutableStateOf(PdfExporter.defaultBaseName()) }
     var mode by remember { mutableStateOf(if (hasPhotos) PdfContentMode.PHOTO_AND_TEXT else PdfContentMode.TEXT_ONLY) }
     var exporting by remember { mutableStateOf(false) }
@@ -622,6 +624,7 @@ private fun PdfExportDialog(
         if (exporting) return
         exporting = true
         scope.launch {
+            onAwaitSave()
             val savedName = withContext(Dispatchers.IO) {
                 PdfExporter.saveToDownloads(context, fileName, pages, editedText, textEdited, mode)
             }
@@ -639,6 +642,7 @@ private fun PdfExportDialog(
         if (exporting) return
         exporting = true
         scope.launch {
+            onAwaitSave()
             val file = withContext(Dispatchers.IO) {
                 PdfExporter.createShareablePdf(context, fileName, pages, editedText, textEdited, mode)
             }

@@ -63,12 +63,14 @@ class SettingsRepository private constructor(context: Context) {
         returnAfterSend = prefs.getBoolean("returnAfterSend", false),
         mergeParagraphs = prefs.getBoolean("mergeParagraphs", true),
         tagsOnly = prefs.getBoolean("tagsOnly", false),
-        geminiApiKey = prefs.getString("geminiApiKey", null).orEmpty(),
+        geminiApiKey = SecretStore.read(prefs, "geminiApiKey"),
         onboarded = prefs.getBoolean("onboarded", false),
     )
 
     fun update(change: (Settings) -> Settings) {
-        val s = change(_settings.value)
+        val prev = _settings.value
+        val s = change(prev)
+        val trimmedKey = s.geminiApiKey.trim()
         prefs.edit()
             .putString("output", s.output.name)
             .putString("targetPackage", s.targetPackage)
@@ -83,10 +85,10 @@ class SettingsRepository private constructor(context: Context) {
             .putBoolean("returnAfterSend", s.returnAfterSend)
             .putBoolean("mergeParagraphs", s.mergeParagraphs)
             .putBoolean("tagsOnly", s.tagsOnly)
-            .putString("geminiApiKey", s.geminiApiKey.trim())
             .putBoolean("onboarded", s.onboarded)
             .apply()
-        _settings.value = s.copy(geminiApiKey = s.geminiApiKey.trim())
+        if (trimmedKey != prev.geminiApiKey) SecretStore.write(prefs, "geminiApiKey", trimmedKey)
+        _settings.value = s.copy(geminiApiKey = trimmedKey)
     }
 
     private inline fun <reified E : Enum<E>> enumOr(name: String?, default: E): E =

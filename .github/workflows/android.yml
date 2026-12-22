@@ -26,6 +26,15 @@ jobs:
       - name: Unit tests
         run: ./gradlew --no-daemon testDebugUnitTest
 
+      - name: Android lint
+        continue-on-error: true
+        run: |
+          ./gradlew --no-daemon lintDebug || (
+            echo "=== Lint report summary ==="
+            cat app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt || true
+            exit 1
+          )
+
       - name: Build debug APK
         run: ./gradlew --no-daemon assembleDebug
 

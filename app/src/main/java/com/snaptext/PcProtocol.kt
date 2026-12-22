@@ -120,11 +120,12 @@ object PcHttp {
      * Reads byte by byte up to [MAX_HEAD_BYTES] so a client can't make the phone buffer a huge line.
      */
     fun readHead(input: InputStream): Head? {
+        val buffered = if (input is java.io.BufferedInputStream) input else input.buffered()
         val lines = ArrayList<String>()
         val line = java.io.ByteArrayOutputStream()
         var total = 0
         while (true) {
-            val b = input.read()
+            val b = buffered.read()
             if (b < 0) return null
             if (++total > MAX_HEAD_BYTES) return null
             if (b == '\n'.code) {

@@ -35,14 +35,15 @@ fun voteTags(base: List<OcrPiece>, readings: List<List<OcrWord>>): List<OcrPiece
 
         var text = piece.text
         var from = 0
-        words.forEachIndexed { i, word ->
+        val nextWords = words.mapIndexed { i, word ->
             val at = text.indexOf(word.text, from)
-            if (at < 0) return@forEachIndexed
+            if (at < 0) return@mapIndexed word
             val voted = tags[i] ?: word.text
             text = text.replaceRange(at, at + word.text.length, voted)
             from = at + voted.length
+            if (voted == word.text) word else word.copy(text = voted)
         }
-        if (text == piece.text) piece else piece.copy(text = text)
+        if (text == piece.text) piece else piece.copy(text = text, words = nextWords)
     }
 }
 

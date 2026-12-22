@@ -61,10 +61,10 @@ object PcServer {
     val pcConnected get() = running && SystemClock.elapsedRealtime() - lastPollMs < 5_000
 
     @Synchronized
-    fun start() {
-        if (server != null) return
+    fun start(): Boolean {
+        if (server != null) return true
         val socket = (FIRST_PORT until FIRST_PORT + 10).firstNotNullOfOrNull { p -> runCatching { ServerSocket(p) }.getOrNull() }
-            ?: return
+            ?: return false
         server = socket
         port = socket.localPort
         lastUseMs = SystemClock.elapsedRealtime()
@@ -91,6 +91,7 @@ object PcServer {
                 }
             }
         }
+        return true
     }
 
     @Synchronized
@@ -117,7 +118,12 @@ object PcServer {
     fun address(context: Context): String? {
         if (!running) return null
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return null
-        val props = cm.getLinkProperties(cm.activeNetwork) ?: return null
+        @Suppress("DEPRECATION")
+        val wifiNetwork = cm.allNetworks.firstOrNull { net ->
+            cm.getNetworkCapabilities(net)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
+        }
+        val target = wifiNetwork ?: cm.activeNetwork ?: return null
+        val props = cm.getLinkProperties(target) ?: return null
         val ip = props.linkAddresses.map { it.address }.firstOrNull { it is Inet4Address && !it.isLoopbackAddress }
             ?: return null
         return "http://${ip.hostAddress}:$port"
@@ -173,7 +179,9 @@ button.done{background:#2e9d5b}input{font-size:22px;letter-spacing:4px;width:200
 <script>
 let code=localStorage.getItem('snaptext-code')||'',last=0,first=true;
 function save(){code=document.getElementById('code').value.trim();localStorage.setItem('snaptext-code',code);poll();}
-function copy(t,b){const a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();document.execCommand('copy');a.remove();b.textContent='복사됨';b.className='done';setTimeout(()=>{b.textContent='복사';b.className=''},1500);}
+function copyDone(b){b.textContent='복사됨';b.className='done';setTimeout(()=>{b.textContent='복사';b.className=''},1500);}
+function copy(t,b){if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(()=>copyDone(b)).catch(()=>copyFallback(t,b));}else{copyFallback(t,b);}}
+function copyFallback(t,b){const a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();document.execCommand('copy');a.remove();copyDone(b);}
 function add(it){const c=document.createElement('div');c.className='card'+(first?'':' new');
 const m=document.createElement('div');m.className='meta';m.textContent=new Date(it.time).toLocaleTimeString();
 const b=document.createElement('button');b.textContent='복사';b.onclick=()=>copy(it.text,b);m.appendChild(b);

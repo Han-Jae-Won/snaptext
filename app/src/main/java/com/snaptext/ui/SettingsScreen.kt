@@ -393,10 +393,15 @@ private fun PcLinkInfo() {
             Text("Wi-Fi에 연결하면 주소가 나타나요.", fontSize = 13.sp)
         } else {
             Text("PC 브라우저 주소창에 입력하세요", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(a, fontSize = 18.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
-            var code by remember { mutableStateOf(com.snaptext.PcCode.current) }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("코드  ${com.snaptext.PcToken.display(code)}", fontSize = 15.sp, modifier = Modifier.weight(1f))
+                Text(a, fontSize = 17.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, modifier = Modifier.weight(1f))
+                TextButton(onClick = { ShareHelper.copyToClipboard(context, a, "주소를 복사했어요.") }) { Text("복사") }
+            }
+            var code by remember { mutableStateOf(com.snaptext.PcCode.current) }
+            val displayCode = com.snaptext.PcToken.display(code)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("코드  $displayCode", fontSize = 15.sp, modifier = Modifier.weight(1f))
+                TextButton(onClick = { ShareHelper.copyToClipboard(context, displayCode, "코드를 복사했어요.") }) { Text("복사") }
                 TextButton(onClick = {
                     com.snaptext.PcServer.newCode(context)
                     code = com.snaptext.PcCode.current

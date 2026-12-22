@@ -9,6 +9,8 @@ import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -61,65 +63,79 @@ object MlKitOcr {
 
         // 1. Normal pass at a fast size; small text gets a second look at full resolution.
         var work = ImageQuality.scaledTo(src, BASE_SIDE)
-        var pieces = read(work, client)
-        if (work !== src && pieces.isNotEmpty() && medianLineHeight(pieces) < SMALL_TEXT_PX) {
-            val big = ImageQuality.scaledTo(src, MAX_SIDE)
-            val bigPieces = read(big, client)
-            if (textScore(bigPieces) >= textScore(pieces)) {
-                work.recycle()
-                work = big
-                pieces = bigPieces
-            } else if (big !== src) {
-                big.recycle()
+        try {
+            var pieces = read(work, client)
+            currentCoroutineContext().ensureActive()
+            if (work !== src && pieces.isNotEmpty() && medianLineHeight(pieces) < SMALL_TEXT_PX) {
+                val big = ImageQuality.scaledTo(src, MAX_SIDE)
+                val bigPieces = try {
+                    read(big, client)
+                } catch (e: Throwable) {
+                    if (big !== src) big.recycle()
+                    throw e
+                }
+                if (textScore(bigPieces) >= textScore(pieces)) {
+                    work.recycle()
+                    work = big
+                    pieces = bigPieces
+                } else if (big !== src) {
+                    big.recycle()
+                }
             }
-        }
 
-        // 6 & 7. A poor pass: try an enhanced copy and/or a half-size copy, keep the best.
-        if (looksPoor(pieces)) {
-            if (stats.needsEnhance) {
-                val e = ImageQuality.enhanced(work, stats)
-                val p = read(e, client)
-                e.recycle()
-                if (textScore(p) > textScore(pieces) * 1.05f) pieces = p
+            // 6 & 7. A poor pass: try an enhanced copy and/or a half-size copy, keep the best.
+            if (looksPoor(pieces)) {
+                currentCoroutineContext().ensureActive()
+                if (stats.needsEnhance) {
+                    val e = ImageQuality.enhanced(work, stats)
+                    val p = try { read(e, client) } finally { e.recycle() }
+                    if (textScore(p) > textScore(pieces) * 1.05f) pieces = p
+                }
+                if (looksFragmented(pieces) || pieces.isEmpty()) {
+                    currentCoroutineContext().ensureActive()
+                    val half = ImageQuality.scaledBy(work, 0.5f)
+                    val p = try { read(half, client).scaled(2f) } finally { half.recycle() }
+                    if (textScore(p) > textScore(pieces) * 1.05f) pieces = p
+                }
             }
-            if (looksFragmented(pieces) || pieces.isEmpty()) {
-                val half = ImageQuality.scaledBy(work, 0.5f)
-                val p = read(half, client).scaled(2f)
-                half.recycle()
-                if (textScore(p) > textScore(pieces) * 1.05f) pieces = p
+
+            // 3. Lines without Hangul: compare with the Latin-only engine.
+            if (lang == OcrLanguage.KOREAN && pieces.any { !hasHangul(it.text) }) {
+                currentCoroutineContext().ensureActive()
+                pieces = mergeLatinLines(pieces, read(work, latin))
             }
+
+            // 2. Low-confidence lines: crop, enlarge, read again.
+            currentCoroutineContext().ensureActive()
+            pieces = retryWeakLines(work, pieces, client)
+
+            // 4. Digit look-alikes inside numbers.
+            pieces = pieces.map { it.copy(text = fixDigits(it.text)) }
+
+            // "# 태그만": one reading often loses a # or misreads a tag, so several readings vote.
+            if (findTags) {
+                currentCoroutineContext().ensureActive()
+                pieces = voteTags(pieces, tagReadings(work, pieces, client))
+            }
+
+            val back = src.width.toFloat() / work.width
+            pieces = pieces.scaled(back)
+
+            val blurry = stats.blurVariance < ImageQuality.BLURRY_VARIANCE ||
+                (stats.blurVariance < ImageQuality.SOFT_VARIANCE && looksPoor(pieces))
+            val ms = SystemClock.elapsedRealtime() - t0
+            return OcrResult(
+                text = joinLines(pieces.map { it.box to it.text }, mergeParagraphs = mergeParagraphs).trim(),
+                pieces = pieces,
+                boxCount = pieces.size,
+                imageWidth = src.width,
+                imageHeight = src.height,
+                elapsedMs = ms,
+                blurry = blurry,
+            )
+        } finally {
+            if (work !== src && !work.isRecycled) work.recycle()
         }
-
-        // 3. Lines without Hangul: compare with the Latin-only engine.
-        if (lang == OcrLanguage.KOREAN && pieces.any { !hasHangul(it.text) }) {
-            pieces = mergeLatinLines(pieces, read(work, latin))
-        }
-
-        // 2. Low-confidence lines: crop, enlarge, read again.
-        pieces = retryWeakLines(work, pieces, client)
-
-        // 4. Digit look-alikes inside numbers.
-        pieces = pieces.map { it.copy(text = fixDigits(it.text)) }
-
-        // "# 태그만": one reading often loses a # or misreads a tag, so several readings vote.
-        if (findTags) pieces = voteTags(pieces, tagReadings(work, pieces, client))
-
-        val back = src.width.toFloat() / work.width
-        pieces = pieces.scaled(back)
-        if (work !== src) work.recycle()
-
-        val blurry = stats.blurVariance < ImageQuality.BLURRY_VARIANCE ||
-            (stats.blurVariance < ImageQuality.SOFT_VARIANCE && looksPoor(pieces))
-        val ms = SystemClock.elapsedRealtime() - t0
-        return OcrResult(
-            text = joinLines(pieces.map { it.box to it.text }, mergeParagraphs = mergeParagraphs).trim(),
-            pieces = pieces,
-            boxCount = pieces.size,
-            imageWidth = src.width,
-            imageHeight = src.height,
-            elapsedMs = ms,
-            blurry = blurry,
-        )
     }
 
     private suspend fun read(bitmap: Bitmap, client: TextRecognizer): List<OcrPiece> {
@@ -149,13 +165,16 @@ object MlKitOcr {
         if (h <= 0f) return emptyList()
 
         suspend fun readAt(src: Bitmap, lineHeight: Float, soft: Boolean): List<OcrPiece> {
+            currentCoroutineContext().ensureActive()
             val f = min(lineHeight / h, 1.5f)
             val sized = ImageQuality.scaledSmooth(src, f)
             val input = if (soft) ImageQuality.softened(sized) else sized
-            val found = read(input, client).scaled(1f / f)
-            if (input !== sized) input.recycle()
-            if (sized !== src) sized.recycle()
-            return found
+            try {
+                return read(input, client).scaled(1f / f)
+            } finally {
+                if (input !== sized && !input.isRecycled) input.recycle()
+                if (sized !== src && !sized.isRecycled) sized.recycle()
+            }
         }
 
         val whole = listOf(readAt(work, 26f, soft = false), readAt(work, 30f, soft = true))
@@ -168,11 +187,15 @@ object MlKitOcr {
         val right = (tagged.maxOf { it.box.maxX } + 2f * h).toInt().coerceIn(left + 1, work.width)
         val bottom = (tagged.maxOf { it.box.maxY } + 1.5f * h).toInt().coerceIn(top + 1, work.height)
         val part = Bitmap.createBitmap(work, left, top, right - left, bottom - top)
-        for ((lineHeight, soft) in listOf(22f to false, 22f to true, 26f to true, 30f to false)) {
-            readings += readAt(part, lineHeight, soft).flatMap { it.words }
-                .map { OcrWord(it.box.shifted(left.toFloat(), top.toFloat()), it.text) }
+        try {
+            for ((lineHeight, soft) in listOf(22f to false, 22f to true, 26f to true, 30f to false)) {
+                currentCoroutineContext().ensureActive()
+                readings += readAt(part, lineHeight, soft).flatMap { it.words }
+                    .map { OcrWord(it.box.shifted(left.toFloat(), top.toFloat()), it.text) }
+            }
+        } finally {
+            if (part !== work && !part.isRecycled) part.recycle()
         }
-        if (part !== work) part.recycle()
         return readings
     }
 
@@ -185,6 +208,7 @@ object MlKitOcr {
         if (weak.isEmpty()) return pieces
         val out = pieces.toMutableList()
         for ((i, p) in weak) {
+            currentCoroutineContext().ensureActive()
             val b = p.box
             val h = b.height.coerceAtLeast(4f)
             val left = (b.minX - 0.6f * h).toInt().coerceIn(0, work.width - 1)
@@ -195,8 +219,11 @@ object MlKitOcr {
             val f = (RETRY_LINE_PX / h).coerceIn(1.5f, 4f)
             val big = ImageQuality.scaledBy(crop, f)
             if (big !== crop) crop.recycle()
-            val again = runCatching { read(big, client) }.getOrDefault(emptyList())
-            big.recycle()
+            val again = try {
+                runCatching { read(big, client) }.getOrDefault(emptyList())
+            } finally {
+                if (!big.isRecycled) big.recycle()
+            }
             if (again.isEmpty()) continue
             val text = again.sortedBy { it.box.minX + it.box.centerY * 1000f }.joinToString(" ") { it.text }
             val scored = again.filter { it.box.score > 0f }
