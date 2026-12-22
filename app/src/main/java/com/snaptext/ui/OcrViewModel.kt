@@ -9,6 +9,7 @@ import android.os.Build
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.snaptext.HashTags
 import com.snaptext.HistoryItem
 import com.snaptext.HistoryStore
 import com.snaptext.OutputMode
@@ -143,7 +144,9 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         if (pages.isEmpty()) return
         _batchPages.value = emptyList()
         _batchMode.value = false
-        _state.value = OcrUiState.BatchDone(pages, pages.joinToString("\n\n") { it.text })
+        val combined = pages.joinToString("\n\n") { it.text }
+        // Tags from all pages go on one line, each once.
+        _state.value = OcrUiState.BatchDone(pages, if (settings.value.tagsOnly) HashTags.join(combined) else combined)
     }
 
     fun clearBatch() {
@@ -161,14 +164,16 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
             toast("앞의 사진을 읽는 중이에요. 잠시 뒤에 찍어 주세요.")
             return
         }
+        // As set when the photo was taken, even if it is changed while the photo is being read.
+        val tagsOnly = settings.value.tagsOnly
         if (_batchMode.value) {
             _pending.update { it + 1 }
             viewModelScope.launch {
                 try {
                     val done = recognize(bitmap, waitForSave = true, auto = auto)
-                    val text = done.result.text
+                    val text = outputText(done.result, tagsOnly)
                     if (text.isBlank()) {
-                        toast("인식된 텍스트가 없습니다.")
+                        toast(nothingFound(done.result))
                     } else {
                         val photoFile = done.historyId?.let { HistoryStore.photoFile(getApplication(), it) }
                         val page = PdfSourcePage(text = text, photoFile = photoFile)
@@ -212,7 +217,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
             viewModelScope.launch {
                 try {
                     val done = recognize(bitmap, auto = auto)
-                    runCatching { deliverQuick(done) }.onFailure {
+                    runCatching { deliverQuick(done, tagsOnly) }.onFailure {
                         Log.e(TAG, "deliver failed", it)
                         toast("복사/보내기 실패: ${it.javaClass.simpleName} ${it.message.orEmpty()}")
                     }
@@ -324,18 +329,25 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         return OcrUiState.Done(result, bitmap, id, s.language)
     }
 
-    private fun deliverQuick(done: OcrUiState.Done) {
+    private fun outputText(result: OcrResult, tagsOnly: Boolean) =
+        if (tagsOnly) HashTags.join(result.text) else result.text
+
+    /** Why there is nothing to hand over: no text at all, or text without any # tag. */
+    private fun nothingFound(result: OcrResult) =
+        if (result.text.isBlank()) "인식된 텍스트가 없습니다." else "# 태그를 찾지 못했어요. 전체 글은 최근 기록에 있어요."
+
+    private fun deliverQuick(done: OcrUiState.Done, tagsOnly: Boolean) {
         val s = settings.value
         val app = getApplication<Application>()
-        val text = done.result.text
+        val text = outputText(done.result, tagsOnly)
         if (text.isBlank()) {
-            toast("인식된 텍스트가 없습니다.")
+            toast(nothingFound(done.result))
             return
         }
         when (s.output) {
             OutputMode.APP -> ShareHelper.shareOrCopy(app, text, s.targetPackage)
             else -> ShareHelper.copyToClipboard(
-                app, text, "복사됨 · ${text.length}자" + if (done.result.blurry) " · 사진이 흐릿해요" else "",
+                app, text, (if (tagsOnly) "복사됨 · $text" else "복사됨 · ${text.length}자") + if (done.result.blurry) " · 사진이 흐릿해요" else "",
             )
         }
     }

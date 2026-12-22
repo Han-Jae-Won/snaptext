@@ -31,6 +31,8 @@ data class Settings(
     val myEmail: String = "",
     val returnAfterSend: Boolean = false,
     val mergeParagraphs: Boolean = true,
+    /** "# 태그만": results hold only the hashtags in the photo. */
+    val tagsOnly: Boolean = false,
     val geminiApiKey: String = "",
     val onboarded: Boolean = false,
 )
@@ -60,6 +62,7 @@ class SettingsRepository private constructor(context: Context) {
         myEmail = prefs.getString("myEmail", null).orEmpty(),
         returnAfterSend = prefs.getBoolean("returnAfterSend", false),
         mergeParagraphs = prefs.getBoolean("mergeParagraphs", true),
+        tagsOnly = prefs.getBoolean("tagsOnly", false),
         geminiApiKey = prefs.getString("geminiApiKey", null).orEmpty(),
         onboarded = prefs.getBoolean("onboarded", false),
     )
@@ -79,6 +82,7 @@ class SettingsRepository private constructor(context: Context) {
             .putString("myEmail", s.myEmail.trim())
             .putBoolean("returnAfterSend", s.returnAfterSend)
             .putBoolean("mergeParagraphs", s.mergeParagraphs)
+            .putBoolean("tagsOnly", s.tagsOnly)
             .putString("geminiApiKey", s.geminiApiKey.trim())
             .putBoolean("onboarded", s.onboarded)
             .apply()

@@ -31,8 +31,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Sell
+import androidx.compose.material.icons.filled.Tag
 import androidx.compose.material.icons.filled.GTranslate
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -81,6 +83,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.snaptext.HashTags
 import com.snaptext.HistoryStore
 import com.snaptext.PdfContentMode
 import com.snaptext.PdfExporter
@@ -104,6 +107,7 @@ import kotlin.math.min
 fun ResultScreen(
     s: OcrUiState.Done,
     initialMergeParagraphs: Boolean,
+    initialTagsOnly: Boolean,
     geminiApiKey: String,
     onRetake: () -> Unit,
     onReRecognize: (OcrLanguage) -> Unit,
@@ -116,7 +120,10 @@ fun ResultScreen(
     val pieces = r.pieces
     var mergeParagraphs by remember(r) { mutableStateOf(initialMergeParagraphs) }
     var selected by remember(r) { mutableStateOf(pieces.indices.toSet()) }
-    var text by remember(r) { mutableStateOf(r.text) }
+    // "# 태그만": the text below holds only the hashtags of the selected lines.
+    var tagsOnly by remember(r) { mutableStateOf(initialTagsOnly) }
+    val initialText = remember(r) { if (initialTagsOnly) HashTags.join(r.text) else r.text }
+    var text by remember(r) { mutableStateOf(initialText) }
     // "부분 선택": an adjustable frame in image pixels; only the lines inside it are kept.
     var crop by remember(r) { mutableStateOf<Rect?>(null) }
     var cropHandle by remember { mutableStateOf(CropHandle.NONE) }
@@ -134,14 +141,21 @@ fun ResultScreen(
     fun recompute(nextSelected: Set<Int>, nextMerge: Boolean) {
         selected = nextSelected
         mergeParagraphs = nextMerge
-        text = joinLines(
+        val full = joinLines(
             pieces.filterIndexed { i, _ -> i in nextSelected }.map { it.box to it.text },
             mergeParagraphs = nextMerge,
         ).trim()
+        text = if (tagsOnly) HashTags.join(full) else full
     }
+    fun showTags(on: Boolean) {
+        tagsOnly = on
+        recompute(selected, mergeParagraphs)
+    }
+    // History keeps the whole text of the photo, so a tag list never replaces it.
+    fun textUsed(used: String) { if (!tagsOnly) onTextUsed(used) }
 
     val allSelected = pieces.isNotEmpty() && selected.size == pieces.size
-    val canReset = text != r.text || !allSelected || mergeParagraphs != initialMergeParagraphs
+    val canReset = text != initialText || !allSelected || tagsOnly != initialTagsOnly || mergeParagraphs != initialMergeParagraphs
     val nextLang = if (s.language == OcrLanguage.KOREAN) OcrLanguage.ENGLISH else OcrLanguage.KOREAN
     val nextLangLabel = if (nextLang == OcrLanguage.ENGLISH) "영문으로 다시 읽기" else "한글+영문 다시 읽기"
 
@@ -302,9 +316,16 @@ fun ResultScreen(
                     TextButton(onClick = onRetake) { Text("다시 찍기") }
                 }
             }
-            // Only the paragraph toggle stays visible; everything else lives in the "⋯" menu.
+            // Only the paragraph toggle (or "# 태그만" while it is on) stays visible; everything else lives in the "⋯" menu.
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (pieces.isNotEmpty()) {
+                if (pieces.isNotEmpty() && tagsOnly) {
+                    FilterChip(
+                        selected = true,
+                        onClick = { showTags(false) },
+                        label = { Text("# 태그만") },
+                        trailingIcon = { Icon(Icons.Filled.Close, contentDescription = "전체 글 보기", modifier = Modifier.size(16.dp)) },
+                    )
+                } else if (pieces.isNotEmpty()) {
                     FilterChip(
                         selected = mergeParagraphs,
                         onClick = { recompute(selected, !mergeParagraphs) },
@@ -353,7 +374,8 @@ fun ResultScreen(
                                     crop = null
                                     selected = pieces.indices.toSet()
                                     mergeParagraphs = initialMergeParagraphs
-                                    text = r.text
+                                    tagsOnly = initialTagsOnly
+                                    text = initialText
                                 },
                             )
                         }
@@ -368,6 +390,13 @@ fun ResultScreen(
                                     )
                                     ShareHelper.copyToClipboard(context, table, "표로 복사했어요. 엑셀이나 시트에 붙여 넣으세요.")
                                 },
+                            )
+                        }
+                        if (pieces.isNotEmpty()) {
+                            DropdownMenuItem(
+                                text = { Text(if (tagsOnly) "전체 글 보기" else "# 태그만 뽑기") },
+                                leadingIcon = { Icon(Icons.Filled.Tag, contentDescription = null) },
+                                onClick = { showMenu = false; showTags(!tagsOnly) },
                             )
                         }
                         if (text.isNotBlank()) {
@@ -396,12 +425,12 @@ fun ResultScreen(
                             DropdownMenuItem(
                                 text = { Text("AI 요약") },
                                 leadingIcon = { Icon(Icons.Filled.AutoAwesome, contentDescription = null) },
-                                onClick = { showMenu = false; onTextUsed(text); showSummaryDialog = true },
+                                onClick = { showMenu = false; textUsed(text); showSummaryDialog = true },
                             )
                             DropdownMenuItem(
                                 text = { Text("PDF로 저장") },
                                 leadingIcon = { Icon(Icons.Filled.PictureAsPdf, contentDescription = null) },
-                                onClick = { showMenu = false; onTextUsed(text); showPdfDialog = true },
+                                onClick = { showMenu = false; textUsed(text); showPdfDialog = true },
                             )
                         }
                     }
@@ -416,6 +445,9 @@ fun ResultScreen(
                     onValueChange = { text = it },
                     modifier = Modifier.fillMaxWidth().height(150.dp),
                     textStyle = MaterialTheme.typography.bodyMedium,
+                    placeholder = if (tagsOnly) {
+                        { Text("# 태그를 찾지 못했어요. 위의 \"# 태그만\"을 누르면 전체 글이 나와요.") }
+                    } else null,
                 )
                 SmartActionChips(text)
             }
@@ -425,19 +457,19 @@ fun ResultScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedButton(onClick = onRetake, modifier = Modifier.weight(1f), contentPadding = TightButtonPadding) { Text("다시") }
                 Button(
-                    onClick = { onTextUsed(text); ShareHelper.copyToClipboard(context, text); sent() },
+                    onClick = { textUsed(text); ShareHelper.copyToClipboard(context, text); sent() },
                     enabled = text.isNotBlank(),
                     modifier = Modifier.weight(1f),
                     contentPadding = TightButtonPadding,
                 ) { Text("복사") }
                 Button(
-                    onClick = { onTextUsed(text); ShareHelper.openShareSheet(context, text); sent() },
+                    onClick = { textUsed(text); ShareHelper.openShareSheet(context, text); sent() },
                     enabled = text.isNotBlank(),
                     modifier = Modifier.weight(1f),
                     contentPadding = TightButtonPadding,
                 ) { Text("공유") }
                 Button(
-                    onClick = { onTextUsed(text); onSendToPc(text); sent() },
+                    onClick = { textUsed(text); onSendToPc(text); sent() },
                     enabled = text.isNotBlank(),
                     modifier = Modifier.weight(1f),
                     contentPadding = TightButtonPadding,
@@ -462,7 +494,7 @@ fun ResultScreen(
             apiKey = geminiApiKey,
             onApply = { summary ->
                 text = summary
-                onTextUsed(summary)
+                textUsed(summary)
             },
             onDismiss = { showSummaryDialog = false },
         )
