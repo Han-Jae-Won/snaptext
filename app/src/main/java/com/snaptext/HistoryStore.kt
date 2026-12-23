@@ -17,6 +17,8 @@ data class HistoryItem(
     val pinned: Boolean = false,
     /** The text was read as handwriting. */
     val handwriting: Boolean = false,
+    /** More than 1 for a PDF: [photo] is its first page, the text is from all of them. */
+    val pages: Int = 1,
 ) {
     val text: String get() = runCatching { textFile.readText() }.getOrDefault("")
 }
@@ -36,25 +38,19 @@ class HistoryStore(context: Context) {
     fun save(photo: Bitmap, text: String): Long = newId().also { save(it, photo, text) }
 
     /** Writes the photo (scaled down to [MAX_PHOTO_SIDE]) and text under a reserved [id]. */
-    fun save(id: Long, photo: Bitmap, text: String, handwriting: Boolean = false) {
+    fun save(id: Long, photo: Bitmap, text: String, handwriting: Boolean = false, pages: Int = 1) {
         val scaled = scaledForStorage(photo)
         try {
             synchronized(lock) {
                 File(dir, "$id.jpg").outputStream().use { scaled.compress(Bitmap.CompressFormat.JPEG, 85, it) }
                 File(dir, "$id.txt").writeText(text)
                 markHandwritingLocked(id, handwriting)
+                if (pages > 1) pagesFile(id).writeText(pages.toString())
                 trimLocked()
             }
         } finally {
             if (scaled !== photo) scaled.recycle()
         }
-    }
-
-    private fun scaledForStorage(photo: Bitmap): Bitmap {
-        val longest = maxOf(photo.width, photo.height)
-        if (longest <= MAX_PHOTO_SIDE) return photo
-        val s = MAX_PHOTO_SIDE.toFloat() / longest
-        return Bitmap.createScaledBitmap(photo, (photo.width * s).toInt(), (photo.height * s).toInt(), true)
     }
 
     fun updateText(id: Long, text: String) = synchronized(lock) {
@@ -77,6 +73,9 @@ class HistoryStore(context: Context) {
     private fun markHandwritingLocked(id: Long, on: Boolean) {
         if (on) handwritingFile(id).writeText("") else handwritingFile(id).delete()
     }
+
+    /** Holds the number of pages of a PDF; a photo has no such file. */
+    private fun pagesFile(id: Long) = File(dir, "$id.pages")
 
     private fun chatFile(id: Long) = File(dir, "$id.chat.json")
 
@@ -128,7 +127,12 @@ class HistoryStore(context: Context) {
         return dir.listFiles { f -> f.name.endsWith(".jpg") }.orEmpty()
             .mapNotNull { f ->
                 f.nameWithoutExtension.toLongOrNull()?.let { id ->
-                    HistoryItem(id, f, File(dir, "$id.txt"), pinned = id in pinned, handwriting = handwritingFile(id).exists())
+                    HistoryItem(
+                        id, f, File(dir, "$id.txt"),
+                        pinned = id in pinned,
+                        handwriting = handwritingFile(id).exists(),
+                        pages = pagesFile(id).takeIf { it.exists() }?.let { p -> runCatching { p.readText().trim().toInt() }.getOrNull() } ?: 1,
+                    )
                 }
             }
             .sortedWith(compareByDescending<HistoryItem> { it.pinned }.thenByDescending { it.id })
@@ -139,6 +143,7 @@ class HistoryStore(context: Context) {
         File(dir, "$id.txt").delete()
         chatFile(id).delete()
         handwritingFile(id).delete()
+        pagesFile(id).delete()
         val pinned = readPinnedLocked()
         if (pinned.remove(id)) writePinnedLocked(pinned)
     }
@@ -153,6 +158,16 @@ class HistoryStore(context: Context) {
         const val MAX_PHOTO_SIDE = 2048
         private val lock = Any()
         private var lastId = 0L
+
+        /** [photo] at the size it is kept in; the same bitmap when it is small enough already. */
+        fun scaledForStorage(photo: Bitmap): Bitmap {
+            val longest = maxOf(photo.width, photo.height)
+            if (longest <= MAX_PHOTO_SIDE) return photo
+            val s = MAX_PHOTO_SIDE.toFloat() / longest
+            return Bitmap.createScaledBitmap(
+                photo, maxOf(1, (photo.width * s).toInt()), maxOf(1, (photo.height * s).toInt()), true,
+            )
+        }
 
         fun photoFile(context: Context, id: Long) = File(File(context.filesDir, "history"), "$id.jpg")
 

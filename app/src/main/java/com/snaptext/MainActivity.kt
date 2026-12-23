@@ -26,8 +26,8 @@ object ShutterKey {
     @Volatile var enabled = false
 }
 
-/** An image another app shared to us ("공유 → 스냅텍스트"), waiting to be read. */
-object IncomingImage {
+/** An image or a PDF from another app ("공유 → 스냅텍스트" or opened with it), waiting to be read. */
+object IncomingFile {
     val uri = MutableStateFlow<Uri?>(null)
 }
 
@@ -76,16 +76,21 @@ class MainActivity : ComponentActivity() {
                 } else {
                     @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_STREAM)
                 }
-                // Only content:// from another app's provider; a file:// path or our own provider could
-                // make this app open its own private files on another app's behalf.
-                if (uri != null && uri.scheme == "content" && uri.authority != "$packageName.fileprovider") {
-                    IncomingImage.uri.value = uri
-                }
+                receive(uri)
             }
+            Intent.ACTION_VIEW -> receive(intent.data)
             LaunchAction.ACTION_SCAN,
             LaunchAction.ACTION_QUICK_COPY,
             LaunchAction.ACTION_OPEN_GALLERY,
             -> LaunchAction.pending.value = intent.action
+        }
+    }
+
+    private fun receive(uri: Uri?) {
+        // Only content:// from another app's provider; a file:// path or our own provider could
+        // make this app open its own private files on another app's behalf.
+        if (uri != null && uri.scheme == "content" && uri.authority != "$packageName.fileprovider") {
+            IncomingFile.uri.value = uri
         }
     }
 

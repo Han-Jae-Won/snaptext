@@ -31,7 +31,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
@@ -61,7 +60,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.snaptext.ui.theme.AppShape
 import com.snaptext.ui.theme.ButtonLabel
 import com.snaptext.ui.theme.PrimaryButton
@@ -193,7 +191,7 @@ fun HistoryScreen(
                     Thumb(item, Modifier.size(64.dp).clip(AppShape))
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(formatDate(item.id) + if (item.handwriting) " · 손글씨" else "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(formatDate(item.id) + kindLabel(item), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(texts[item.id].orEmpty(), style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     IconButton(onClick = { vm.togglePinHistory(item.id) }) {
@@ -222,9 +220,7 @@ private fun HistoryDetail(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val settings by vm.settings.collectAsStateWithLifecycle()
     var saving by remember { mutableStateOf(false) }
-    var showSummary by remember { mutableStateOf(false) }
     var text by remember(item.id) { mutableStateOf("") }
     LaunchedEffect(item.id) { text = withContext(Dispatchers.IO) { item.text } }
     val photo by produceState<Bitmap?>(null, item.id) {
@@ -250,18 +246,12 @@ private fun HistoryDetail(
         Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "뒤로") }
             Text(
-                formatDate(item.id) + if (item.handwriting) " · 손글씨" else "",
+                formatDate(item.id) + kindLabel(item),
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.weight(1f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            IconButton(
-                onClick = { showSummary = true },
-                enabled = text.isNotBlank(),
-            ) {
-                Icon(Icons.Outlined.AutoAwesome, contentDescription = "AI 요약")
-            }
             IconButton(onClick = { vm.togglePinHistory(item.id) }) {
                 Icon(
                     if (item.pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
@@ -293,7 +283,10 @@ private fun HistoryDetail(
                 ) { ButtonLabel("공유") }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                QuietButton(onClick = onReopen, modifier = Modifier.weight(1f)) { Text("다시 읽기") }
+                // Only the first page of a PDF is kept, so reading it again would lose the other pages.
+                if (item.pages == 1) {
+                    QuietButton(onClick = onReopen, modifier = Modifier.weight(1f)) { Text("다시 읽기") }
+                }
                 QuietButton(
                     onClick = {
                         if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
@@ -310,18 +303,6 @@ private fun HistoryDetail(
             }
         }
     }
-
-    if (showSummary) {
-        AiSummaryDialog(
-            sourceText = text,
-            apiKey = settings.geminiApiKey,
-            onApply = { summary ->
-                text = summary
-                vm.updateHistoryText(item.id, summary)
-            },
-            onDismiss = { showSummary = false },
-        )
-    }
 }
 
 @Composable
@@ -330,6 +311,12 @@ private fun Thumb(item: HistoryItem, modifier: Modifier) {
     Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
         bm?.let { Image(it.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
     }
+}
+
+private fun kindLabel(item: HistoryItem) = when {
+    item.pages > 1 -> " · PDF ${item.pages}쪽"
+    item.handwriting -> " · 손글씨"
+    else -> ""
 }
 
 @Composable

@@ -10,5 +10,6 @@ class PdfExporterTest {
         assertEquals("report.pdf", PdfExporter.sanitizeFileName("report.pdf"))
         assertEquals("report.pdf", PdfExporter.sanitizeFileName("report.PDF"))
         assertEquals("fallback.pdf", PdfExporter.sanitizeFileName("   ", fallback = "fallback"))
+        assertEquals("report.txt", PdfExporter.sanitizeFileName("report.pdf", extension = "txt"))
     }
 }

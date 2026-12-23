@@ -6,7 +6,7 @@
     <!-- "화면 글자 읽기" tile: reads one frame of the screen in a short foreground service. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
-    <!-- Google AI (Gemini API) summaries, and the one-time downloads: handwriting model, translation packs. -->
+    <!-- The one-time downloads (handwriting model, translation packs) and the PC page on the same Wi-Fi. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- "PC 브라우저로 받기": find the phone's Wi-Fi address to show to the user. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -45,11 +45,18 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- "공유 → 스냅텍스트": read text from an image shared by another app -->
+            <!-- "공유 → 스냅텍스트": read text from an image or a PDF shared by another app -->
             <intent-filter android:label="스냅텍스트로 글자 읽기">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="image/*" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+            <!-- "연결 프로그램 → 스냅텍스트": open a PDF from a file app -->
+            <intent-filter android:label="스냅텍스트로 글자 읽기">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" android:mimeType="application/pdf" />
             </intent-filter>
             <meta-data
                 android:name="android.app.shortcuts"
