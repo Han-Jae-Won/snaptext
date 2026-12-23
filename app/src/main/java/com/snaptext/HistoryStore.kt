@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import java.io.File
+import java.io.OutputStream
 
 /** One saved capture: the photo and the text read from it. */
 data class HistoryItem(
@@ -166,10 +167,16 @@ class HistoryStore(context: Context) {
         }
 
         /** Copies a saved photo into the phone's gallery (Pictures/SnapText). */
-        fun saveToGallery(context: Context, file: File): Boolean {
+        fun saveToGallery(context: Context, file: File): Boolean =
+            saveToGallery(context, "SnapText_${file.nameWithoutExtension}.jpg", "image/jpeg") { out ->
+                file.inputStream().use { it.copyTo(out) }
+            }
+
+        /** Puts a new image into the phone's gallery (Pictures/SnapText); [write] fills it. */
+        fun saveToGallery(context: Context, name: String, mime: String, write: (OutputStream) -> Unit): Boolean {
             val values = ContentValues().apply {
-                put(MediaStore.Images.Media.DISPLAY_NAME, "SnapText_${file.nameWithoutExtension}.jpg")
-                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                put(MediaStore.Images.Media.DISPLAY_NAME, name)
+                put(MediaStore.Images.Media.MIME_TYPE, mime)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/SnapText")
                 }
@@ -177,9 +184,7 @@ class HistoryStore(context: Context) {
             val resolver = context.contentResolver
             val uri = runCatching { resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) }.getOrNull()
                 ?: return false
-            val ok = runCatching {
-                resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } } != null
-            }.getOrDefault(false)
+            val ok = runCatching { resolver.openOutputStream(uri)?.use(write) != null }.getOrDefault(false)
             if (!ok) runCatching { resolver.delete(uri, null, null) }
             return ok
         }

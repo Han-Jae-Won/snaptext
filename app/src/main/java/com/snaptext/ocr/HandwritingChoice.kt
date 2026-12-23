@@ -31,11 +31,14 @@ object HandwritingChoice {
     fun better(mode: ReadMode, print: OcrResult, hand: OcrResult): OcrResult = when {
         hand.text.isBlank() -> print
         print.text.isBlank() || mode == ReadMode.HANDWRITING -> hand
-        else -> if (letters(hand) * confidence(hand) > letters(print) * confidence(print)) hand else print
+        else -> if (score(hand) > score(print)) hand else print
     }
 
     /** The handwriting could not really be read: better to say so than to show a guess as if it were the text. */
     fun isHardToRead(result: OcrResult) = result.handwriting && confidence(result) < HAND_READABLE
+
+    /** Letters read, weighted by how sure they are. */
+    fun score(r: OcrResult): Float = letters(r) * confidence(r)
 
     private fun letters(r: OcrResult) = r.pieces.sumOf { p -> p.text.count { !it.isWhitespace() } }
 
