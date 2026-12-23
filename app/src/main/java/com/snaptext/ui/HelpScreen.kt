@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.snaptext.HandwritingModel
+import com.snaptext.PdfPages
 import com.snaptext.ui.theme.AppCard
 import com.snaptext.ui.theme.ScreenSurface
 import com.snaptext.ui.theme.ScreenTitle
@@ -98,8 +99,8 @@ private val topics = listOf(
             "금액 계산: 영수증 금액을 더하고, 사람 수로 나눠줘요.",
             "명사만 뽑기: 글에서 이름, 장소, 물건 같은 낱말만 골라 줘요. 필요 없는 건 눌러서 빼요.",
             "표로 복사: 엑셀이나 구글 시트에 붙이면 칸이 나뉘어 들어가요.",
-            "PDF로 저장: 사진과 글을 PDF로 만들어요. PDF 속 사진에서도 글자를 검색하고 복사할 수 있어요.",
-            "그 밖에 영문으로 다시 읽기, AI 요약이 있어요.",
+            "파일로 저장: 텍스트 파일이나 PDF로 만들어, 고른 폴더에 저장해요. PDF 속 사진에서도 글자를 검색하고 복사할 수 있어요.",
+            "그 밖에 영문으로 다시 읽기가 있어요.",
         ),
     ),
     HelpTopic(
@@ -120,6 +121,7 @@ private val topics = listOf(
             "글 속에서 찾은 것들이 글 아래에 버튼으로 떠요.",
             "전화번호는 전화, 링크는 열기, 계좌번호는 복사.",
             "명함은 연락처 저장, 날짜는 일정 추가, 주소는 지도.",
+            "연락처와 일정은 내용이 채워진 화면이 먼저 열려요. 틀린 곳을 고치고 저장하면 돼요.",
             "송장번호는 택배 조회, 와이파이 비밀번호는 바로 연결.",
         ),
     ),
@@ -166,10 +168,13 @@ private val topics = listOf(
         ),
     ),
     HelpTopic(
-        "갤러리 사진, 다른 앱 사진",
+        "사진과 PDF 불러오기",
         listOf(
-            "왼쪽 아래 사진 버튼으로 갤러리 사진을 읽어요.",
-            "다른 앱에서 사진을 공유할 때 \"스냅텍스트\"를 고르면 바로 읽어요.",
+            "왼쪽 아래 사진 버튼을 누르고 \"갤러리 사진\"이나 \"PDF · 파일\"을 골라요.",
+            "다른 앱에서 사진이나 PDF를 공유할 때 \"스냅텍스트\"를 고르면 바로 읽어요.",
+            "PDF는 모든 쪽을 읽어 한 번에 모아 줘요. 긴 PDF는 앞 ${PdfPages.MAX_PAGES}쪽까지 읽어요.",
+            "안드로이드 15부터는 PDF에 든 글자와 견주어, 잘못 읽은 글자를 바로잡아요.",
+            "비밀번호가 걸린 PDF는 읽을 수 없어요.",
         ),
     ),
     HelpTopic(
@@ -192,10 +197,9 @@ private val topics = listOf(
     HelpTopic(
         "내 정보는 안전한가요?",
         listOf(
-            "글자 읽기는 인터넷 없이 폰 안에서만 해요. 손글씨도 인식 파일만 받고, 사진은 폰 밖으로 나가지 않아요.",
+            "글자 읽기는 인터넷 없이 폰 안에서만 해요. 손글씨도 인식 파일만 받고, 사진과 PDF는 폰 밖으로 나가지 않아요.",
             "번역도 처음에 언어 데이터만 받고, 글은 폰 밖으로 나가지 않아요.",
             "PC 브라우저로 받기는 같은 Wi-Fi 안에서만 오가고, 코드를 아는 PC만 볼 수 있어요. 코드를 여러 번 틀리면 잠시 잠기고, 설정에서 \"새 코드\"로 바꿀 수 있어요. 암호화되지 않은 연결이라 카페 같은 공용 Wi-Fi에서는 메일이나 파일로 보내는 편이 안전해요.",
-            "AI 요약을 쓸 때만 글이 구글로 보내져요.",
         ),
     ),
 )

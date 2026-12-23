@@ -70,9 +70,11 @@ import androidx.compose.material.icons.outlined.FlashOn
 import androidx.compose.material.icons.outlined.FlashlightOn
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -116,11 +118,13 @@ import com.snaptext.ui.theme.OnCamera
 import com.snaptext.ui.theme.PrimaryButton
 import com.snaptext.ui.theme.Progress
 import com.snaptext.ui.theme.QuietButton
+import com.snaptext.ui.theme.QuietMenu
 import com.snaptext.ui.theme.Space
 import com.snaptext.ui.theme.appTween
 import com.snaptext.ui.theme.pressScale
-import com.snaptext.IncomingImage
+import com.snaptext.IncomingFile
 import com.snaptext.LaunchAction
+import com.snaptext.OpenLocalDocument
 import com.snaptext.OutputMode
 import com.snaptext.ShutterKey
 import com.snaptext.ocr.LiveCode
@@ -159,7 +163,7 @@ fun CameraScreen(vm: OcrViewModel = viewModel()) {
     }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hasPermission = it }
     LaunchedEffect(Unit) {
-        val skippingCamera = IncomingImage.uri.value != null || LaunchAction.pending.value == LaunchAction.ACTION_OPEN_GALLERY
+        val skippingCamera = IncomingFile.uri.value != null || LaunchAction.pending.value == LaunchAction.ACTION_OPEN_GALLERY
         if (!hasPermission && !skippingCamera) launcher.launch(Manifest.permission.CAMERA)
     }
 
@@ -201,12 +205,16 @@ private fun CameraContent(
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) vm.processUri(uri)
     }
+    val pickFile = rememberLauncherForActivityResult(OpenLocalDocument()) { uri ->
+        if (uri != null) vm.processUri(uri)
+    }
+    var showSources by remember { mutableStateOf(false) }
 
-    // Handle images shared from other apps ("공유 → 스냅텍스트").
-    val incoming by IncomingImage.uri.collectAsStateWithLifecycle()
+    // Handle images and PDFs from other apps ("공유 → 스냅텍스트", "연결 프로그램 → 스냅텍스트").
+    val incoming by IncomingFile.uri.collectAsStateWithLifecycle()
     LaunchedEffect(incoming) {
         incoming?.let { uri ->
-            IncomingImage.uri.value = null
+            IncomingFile.uri.value = null
             showHistory = false
             showSettings = false
             vm.processUri(uri)
@@ -678,11 +686,31 @@ private fun CameraContent(
                 .padding(start = 32.dp, end = 32.dp, bottom = 44.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            SideButton(
-                icon = Icons.Outlined.PhotoLibrary,
-                description = "갤러리에서 불러오기",
-                onClick = { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-            )
+            Box {
+                SideButton(
+                    icon = Icons.Outlined.PhotoLibrary,
+                    description = "사진이나 PDF 불러오기",
+                    onClick = { showSources = true },
+                )
+                QuietMenu(expanded = showSources, onDismissRequest = { showSources = false }) {
+                    DropdownMenuItem(
+                        text = { Text("갤러리 사진") },
+                        leadingIcon = { Icon(Icons.Outlined.PhotoLibrary, contentDescription = null) },
+                        onClick = {
+                            showSources = false
+                            pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("PDF · 파일") },
+                        leadingIcon = { Icon(Icons.Outlined.PictureAsPdf, contentDescription = null) },
+                        onClick = {
+                            showSources = false
+                            pickFile.launch(arrayOf("application/pdf", "image/*"))
+                        },
+                    )
+                }
+            }
             if (hasPermission) {
                 SideButton(
                     icon = when (lightMode) {
@@ -727,7 +755,7 @@ private fun CameraContent(
                 ) {
                     Progress(size = 16.dp, color = OnCamera.ink)
                     Spacer(Modifier.width(12.dp))
-                    Text(if (s.handwriting) "손글씨로 다시 읽는 중…" else "글자 읽는 중…", color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                    Text((if (s.handwriting) "손글씨로 다시 읽는 중…" else "글자 읽는 중…") + if (s.pages > 0) " ${s.page}/${s.pages}쪽" else "", color = Color.White, style = MaterialTheme.typography.bodyMedium)
                     QuietButton(onClick = vm::cancel, color = OnCamera.ink) { Text("취소", fontWeight = FontWeight.Bold) }
                 }
             }
@@ -736,7 +764,6 @@ private fun CameraContent(
                 ResultScreen(
                     s = s,
                     initialMergeParagraphs = settings.mergeParagraphs,
-                    geminiApiKey = settings.geminiApiKey,
                     onRetake = vm::reset,
                     onReRecognize = vm::reRecognize,
                     onUseOriginal = vm::readOriginal,
@@ -756,7 +783,6 @@ private fun CameraContent(
                 BackHandler(onBack = vm::reset)
                 BatchResultScreen(
                     s = s,
-                    geminiApiKey = settings.geminiApiKey,
                     onClose = vm::reset,
                     onSendToPc = vm::sendToPc,
                 )
@@ -988,10 +1014,10 @@ private fun Onboarding(onDone: () -> Unit) {
             listOf(
                 "찍으면 바로 글자를 읽어요. 인터넷 없이 폰 안에서만 처리해요.",
                 "화면을 탭하면 초점, 두 손가락으로 확대, 볼륨키로도 찍을 수 있어요.",
-                "촬영 버튼 오른쪽은 플래시(꺼짐 → 플래시 → 손전등), 왼쪽은 갤러리 불러오기예요.",
+                "촬영 버튼 오른쪽은 플래시(꺼짐 → 플래시 → 손전등), 왼쪽은 사진·PDF 불러오기예요.",
                 "촬영 버튼 위 모드를 넘기면 결과 보기 · 바로 복사 · 앱으로 · 사진 공유 · 연속(여러 장 합치기)을 고를 수 있어요.",
                 "오른쪽 위 시계는 고정·검색·재인식이 되는 최근 기록이고, 그 왼쪽 해 모양으로 밝기를 조절해요.",
-                "다른 앱에서 이미지를 공유 → 스냅텍스트로 보내도 바로 읽어줘요.",
+                "다른 앱에서 이미지나 PDF를 공유 → 스냅텍스트로 보내도 바로 읽어줘요.",
                 "모르는 게 있으면 오른쪽 위 설정 → 도움말을 보세요.",
             ).forEach {
                 Text(it, color = OnCamera.ink, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 8.dp))

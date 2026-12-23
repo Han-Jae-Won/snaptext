@@ -1,7 +1,5 @@
 package com.snaptext.ui
 
-import android.content.Intent
-import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -24,10 +22,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.OpenInNew
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -49,8 +43,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import com.snaptext.ui.theme.AppCard
@@ -64,7 +56,6 @@ import com.snaptext.ui.theme.Space
 import com.snaptext.ui.theme.fieldColors
 import com.snaptext.ui.theme.quietRadioColors
 import com.snaptext.ui.theme.quietSwitchColors
-import com.snaptext.GeminiSummarizer
 import com.snaptext.HandwritingModel
 import com.snaptext.OutputMode
 import com.snaptext.PcMethod
@@ -87,7 +78,6 @@ fun SettingsScreen(
     onClose: () -> Unit,
 ) {
     var pickApp by remember { mutableStateOf(false) }
-    var editApiKey by remember { mutableStateOf(false) }
     var showHelp by remember { mutableStateOf(false) }
     if (showHelp) {
         HelpScreen(onClose = { showHelp = false })
@@ -193,32 +183,6 @@ fun SettingsScreen(
                 )
             }
 
-            Section("Google AI 요약") {
-                Row(
-                    Modifier.fillMaxWidth().clickable { editApiKey = true }.padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        Icons.Outlined.AutoAwesome,
-                        contentDescription = null,
-                        modifier = Modifier.size(24.dp),
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("Gemini API 키", style = MaterialTheme.typography.bodyLarge)
-                        Text(
-                            if (settings.geminiApiKey.isNotBlank()) {
-                                "설정됨 · 앱 안에서 바로 AI 요약 (${GeminiSummarizer.DEFAULT_MODEL})"
-                            } else {
-                                "미설정 · 요약 버튼 누르면 Gemini 앱으로 보내기"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-
             Section("화면 테마") {
                 ThemeMode.entries.forEach { t ->
                     Choice(t.label, null, settings.theme == t) { onChange { it.copy(theme = t) } }
@@ -234,15 +198,6 @@ fun SettingsScreen(
             pickApp = false
         },
         onDismiss = { pickApp = false },
-    )
-
-    if (editApiKey) GeminiApiKeyDialog(
-        currentKey = settings.geminiApiKey,
-        onSave = { key ->
-            onChange { it.copy(geminiApiKey = key.trim()) }
-            editApiKey = false
-        },
-        onDismiss = { editApiKey = false },
     )
 }
 
@@ -286,77 +241,6 @@ private fun HandwritingModelRow(
             is HandwritingModel.State.Failed -> QuietButton(onClick = onDownload) { Text("다시 받기") }
         }
     }
-}
-
-@Composable
-private fun GeminiApiKeyDialog(
-    currentKey: String,
-    onSave: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val context = LocalContext.current
-    var key by remember(currentKey) { mutableStateOf(currentKey) }
-    var visible by remember { mutableStateOf(false) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Gemini API 키") },
-        text = {
-            Column {
-                Text(
-                    "Google AI Studio에서 무료 API 키를 발급받아 입력하면 결과 화면과 연속 촬영 화면에서 바로 요약할 수 있어요.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(12.dp))
-                OutlinedTextField(
-                    colors = fieldColors(),
-                    value = key,
-                    onValueChange = { key = it },
-                    label = { Text("API 키") },
-                    placeholder = { Text("AIza...") },
-                    singleLine = true,
-                    visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        IconButton(onClick = { visible = !visible }) {
-                            Icon(
-                                if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                contentDescription = if (visible) "숨기기" else "보기",
-                            )
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    QuietButton(
-                        onClick = {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(GeminiSummarizer.AI_STUDIO_KEY_URL))
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            runCatching { context.startActivity(intent) }
-                        },
-                    ) {
-                        Icon(Icons.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("무료 키 발급")
-                    }
-                    if (key.isNotEmpty()) {
-                        QuietButton(onClick = { key = "" }) { Text("지우기") }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            PrimaryButton(onClick = { onSave(key) }) { Text("저장") }
-        },
-        dismissButton = {
-            QuietButton(onClick = onDismiss) { Text("취소") }
-        },
-    )
 }
 
 /** A titled group of settings on one card. */

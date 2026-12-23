@@ -19,9 +19,11 @@ import com.snaptext.PcCode
 import com.snaptext.PcMethod
 import com.snaptext.PcSend
 import com.snaptext.PcServer
+import com.snaptext.PdfPages
 import com.snaptext.PdfScanText
 import com.snaptext.PdfSourcePage
 import com.snaptext.ocr.BoardMemo
+import com.snaptext.ocr.ExactText
 import com.snaptext.ocr.HandwritingChoice
 import com.snaptext.ocr.HandwritingOcr
 import com.snaptext.ocr.ImageQuality
@@ -36,6 +38,7 @@ import com.snaptext.ocr.ReadMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,6 +48,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.withContext
 import kotlin.math.max
@@ -54,8 +58,15 @@ sealed interface OcrUiState {
     /**
      * Reading text. [photo] is the frozen shot shown under the scan effect ([fill]: crop like the camera preview).
      * [handwriting]: the first reading was poor and the photo is being read again as handwriting.
+     * [page] of [pages]: how far a PDF has been read.
      */
-    data class Processing(val photo: Bitmap? = null, val fill: Boolean = true, val handwriting: Boolean = false) : OcrUiState
+    data class Processing(
+        val photo: Bitmap? = null,
+        val fill: Boolean = true,
+        val handwriting: Boolean = false,
+        val page: Int = 0,
+        val pages: Int = 0,
+    ) : OcrUiState
     data class Done(
         val result: OcrResult,
         val photo: Bitmap,
@@ -71,7 +82,8 @@ sealed interface OcrUiState {
         /** With [reRecognizing]: the handwriting model is reading. */
         val readingHandwriting: Boolean = false,
     ) : OcrUiState
-    data class BatchDone(val pages: List<PdfSourcePage>, val combinedText: String) : OcrUiState {
+    /** Several pages together: from 연속 촬영, or from a PDF that has [pdfPages] pages (not all of them may be read). */
+    data class BatchDone(val pages: List<PdfSourcePage>, val combinedText: String, val pdfPages: Int? = null) : OcrUiState {
         val pageCount: Int get() = pages.size
     }
     data class Error(val message: String) : OcrUiState
@@ -500,11 +512,13 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         tagsOnly: Boolean,
         waitForSave: Boolean = false,
         auto: Boolean = false,
+        straighten: Boolean = settings.value.straightenPage,
+        exactText: String = "",
     ): OcrUiState.Done {
         val s = settings.value
         var page: Bitmap? = null
         val print = ocrSlots.withPermit {
-            page = if (s.straightenPage) straightened(bitmap, s.language) else null
+            page = if (straighten) straightened(bitmap, s.language) else null
             MlKitOcr.recognize(page ?: bitmap, s.language, s.mergeParagraphs, findTags = tagsOnly)
         }
         val photo = page ?: bitmap
@@ -513,7 +527,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         if (auto && print.blurry && autoRetried.compareAndSet(false, true)) throw RetakeSignal()
         autoRetried.set(false)
         val reading = withHandwriting(photo, print, s.language, s.readMode)
-        val result = reading.result
+        val result = ExactText.correct(reading.result, exactText, s.mergeParagraphs)
         // Only numbers in the log: the text itself can hold account or ID numbers.
         Log.i(TAG, "OCR ${result.elapsedMs}ms boxes=${result.boxCount} size=${result.imageWidth}x${result.imageHeight} chars=${result.text.length}")
         val done = OcrUiState.Done(
@@ -537,9 +551,12 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Writes a shot to history in the background; [awaitHistorySave] waits for it. */
-    private fun saveToHistory(id: Long, photo: Bitmap, result: OcrResult): Job {
+    private fun saveToHistory(id: Long, photo: Bitmap, result: OcrResult): Job =
+        saveToHistory(id, photo, result.text, result.handwriting)
+
+    private fun saveToHistory(id: Long, photo: Bitmap, text: String, handwriting: Boolean, pages: Int = 1): Job {
         val save = viewModelScope.launch(historyIo, start = CoroutineStart.LAZY) {
-            runCatching { history.save(id, photo, result.text, result.handwriting) }.onFailure { Log.e(TAG, "History save failed", it) }
+            runCatching { history.save(id, photo, text, handwriting, pages) }.onFailure { Log.e(TAG, "History save failed", it) }
             _historyItems.value = history.list()
         }
         pendingSaves[id] = save
@@ -588,13 +605,87 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
     private fun toast(msg: String) =
         android.widget.Toast.makeText(getApplication(), msg, android.widget.Toast.LENGTH_SHORT).show()
 
-    /** Runs OCR on an image picked from the gallery (e.g. a screenshot). */
+    /** Reads an image from the gallery (e.g. a screenshot), or an image or a PDF from another app or a file. */
     fun processUri(uri: Uri) {
         onCaptureStarted()
         viewModelScope.launch {
+            if (withContext(Dispatchers.IO) { PdfPages.isPdf(getApplication(), uri) }) {
+                processPdf(uri)
+                return@launch
+            }
             val bitmap = withContext(Dispatchers.IO) { runCatching { decode(uri) }.getOrNull() }
             if (bitmap == null) _state.value = OcrUiState.Error("이미지를 열 수 없어요.") else process(bitmap, fromCamera = false)
         }
+    }
+
+    /** A PDF always ends on a result screen, whatever is chosen for photos: it can take a while and hold many pages. */
+    private fun processPdf(uri: Uri) {
+        _state.value = OcrUiState.Processing()
+        foreground?.cancel()
+        foreground = viewModelScope.launch {
+            _state.value = try {
+                readPdf(uri)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SecurityException) {
+                OcrUiState.Error("비밀번호가 걸렸거나 열 수 없게 막힌 PDF예요.")
+            } catch (e: Throwable) {
+                Log.e(TAG, "PDF failed", e)
+                OcrUiState.Error("PDF를 열 수 없어요.")
+            }
+        }
+    }
+
+    private suspend fun readPdf(uri: Uri): OcrUiState {
+        val app = getApplication<Application>()
+        val s = settings.value
+        val pdf = withContext(Dispatchers.IO) { PdfPages.open(app, uri) }
+        try {
+            if (pdf.count == 1) {
+                val bitmap = withContext(Dispatchers.IO) { pdf.render(0) }
+                _state.value = OcrUiState.Processing(bitmap, fill = false)
+                // The page is flat already.
+                return recognize(bitmap, s.tagsOnly, straighten = false, exactText = withContext(Dispatchers.IO) { pdf.text(0) })
+            }
+            val count = minOf(pdf.count, PdfPages.MAX_PAGES)
+            val dir = withContext(Dispatchers.IO) { newPdfPageDir() }
+            val pages = mutableListOf<PdfSourcePage>()
+            var handwriting = false
+            var modelMissing = false
+            repeat(count) { i ->
+                val bitmap = withContext(Dispatchers.IO) { pdf.render(i) }
+                // The screen shows a smaller copy, so the large one can be freed as soon as it is read.
+                val shown = withContext(Dispatchers.Default) { HistoryStore.scaledForStorage(bitmap) }
+                _state.value = OcrUiState.Processing(shown, fill = false, page = i + 1, pages = count)
+                val reading = ocrSlots.withPermit { read(bitmap, s.language, s.readMode, s.tagsOnly) }
+                if (shown !== bitmap) bitmap.recycle()
+                val exact = withContext(Dispatchers.IO) { pdf.text(i) }
+                val result = withContext(Dispatchers.Default) { ExactText.correct(reading.result, exact, s.mergeParagraphs) }
+                if (result.handwriting) handwriting = true
+                if (reading.wantsHandwriting == ReadMode.HANDWRITING) modelMissing = true
+                val file = File(dir, "$i.jpg")
+                withContext(Dispatchers.IO) { file.outputStream().use { shown.compress(Bitmap.CompressFormat.JPEG, 85, it) } }
+                pages += PdfSourcePage(result.text, file, PdfScanText.of(result))
+            }
+            val combined = pages.map { it.text }.filter { it.isNotBlank() }.joinToString("\n\n")
+            if (combined.isBlank()) return OcrUiState.Error("PDF에서 글자를 찾지 못했어요.")
+            // One record for the whole PDF, so a long one doesn't push the photos out of the history.
+            withContext(Dispatchers.IO) { pages.first().photoFile?.let { HistoryStore.thumbnail(it, HistoryStore.MAX_PHOTO_SIDE) } }
+                ?.let { saveToHistory(history.newId(), it, combined, handwriting, pages = count) }
+            val text = if (s.tagsOnly) HashTags.join(combined) else combined
+            if (text.isBlank()) toast("# 태그를 찾지 못했어요. 전체 글은 최근 기록에 있어요.")
+            if (modelMissing) toast("손글씨로 읽으려면 설정에서 손글씨 인식 파일을 받아 주세요.")
+            return OcrUiState.BatchDone(pages, text, pdfPages = pdf.count)
+        } finally {
+            withContext(NonCancellable + Dispatchers.IO) { pdf.close() }
+        }
+    }
+
+    /** Pictures of the pages of the PDF on screen, for saving the result as a PDF. Only the latest set is kept. */
+    private fun newPdfPageDir(): File {
+        val root = File(getApplication<Application>().cacheDir, "pdf_pages")
+        root.deleteRecursively()
+        return File(root, System.currentTimeMillis().toString()).apply { mkdirs() }
     }
 
     private fun decode(uri: Uri): Bitmap {

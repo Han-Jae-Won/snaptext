@@ -1,6 +1,5 @@
 package com.snaptext
 
-import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
@@ -8,9 +7,6 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
-import android.os.Build
-import android.os.Environment
-import android.provider.MediaStore
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
@@ -59,100 +55,47 @@ object PdfExporter {
         return "SnapText_$stamp"
     }
 
-    fun sanitizeFileName(raw: String, fallback: String = defaultBaseName()): String {
+    /** A safe file name ending in [extension] ("pdf" or "txt"). */
+    fun sanitizeFileName(raw: String, fallback: String = defaultBaseName(), extension: String = "pdf"): String {
         val cleaned = raw.trim()
-            .removeSuffix(".pdf")
-            .removeSuffix(".PDF")
+            .replace(Regex("""\.(?:pdf|txt)$""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""[\\/:*?"<>|]+"""), "_")
             .trim()
         val base = if (cleaned.isBlank()) fallback else cleaned.take(80)
-        return "$base.pdf"
+        return "$base.$extension"
     }
 
-    /** Saves a PDF to Downloads/SnapText. Returns the saved file name on success, or null on failure. */
-    fun saveToDownloads(
+    /** Writes the result as a PDF, or as plain text when [mode] is null. */
+    fun write(out: OutputStream, pages: List<PdfSourcePage>, editedText: String, textEdited: Boolean, mode: PdfContentMode?) {
+        if (mode == null) out.write(editedText.toByteArray()) else writePdf(out, pages, editedText, textEdited, mode)
+    }
+
+    /** Creates the file in cacheDir/pdf, to be handed to [share]. */
+    fun createShareable(
         context: Context,
-        fileName: String,
+        safeName: String,
         pages: List<PdfSourcePage>,
         editedText: String,
         textEdited: Boolean,
-        mode: PdfContentMode,
-    ): String? {
-        val safeName = sanitizeFileName(fileName)
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, safeName)
-                put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
-                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/SnapText")
-            }
-            val resolver = context.contentResolver
-            val uri = runCatching { resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) }.getOrNull()
-                ?: return null
-            val ok = runCatching {
-                resolver.openOutputStream(uri)?.use { out ->
-                    writePdf(out, pages, editedText, textEdited, mode)
-                } != null
-            }.getOrDefault(false)
-            if (!ok) {
-                runCatching { resolver.delete(uri, null, null) }
-                null
-            } else {
-                safeName
-            }
-        } else {
-            runCatching {
-                @Suppress("DEPRECATION")
-                val root = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-                val dir = File(root, "SnapText").apply { mkdirs() }
-                val target = uniqueFile(dir, safeName)
-                target.outputStream().use { out ->
-                    writePdf(out, pages, editedText, textEdited, mode)
-                }
-                target.name
-            }.getOrNull()
-        }
-    }
-
-    /** Creates a PDF in cacheDir/pdf and opens the Android share sheet for it. */
-    fun createShareablePdf(
-        context: Context,
-        fileName: String,
-        pages: List<PdfSourcePage>,
-        editedText: String,
-        textEdited: Boolean,
-        mode: PdfContentMode,
+        mode: PdfContentMode?,
     ): File? = runCatching {
-        val safeName = sanitizeFileName(fileName)
         val dir = File(context.cacheDir, "pdf").apply { mkdirs() }
-        // Keep cache directory small by removing previously shared PDFs.
+        // Keep cache directory small by removing previously shared files.
         dir.listFiles()?.forEach { it.delete() }
         val file = File(dir, safeName)
-        file.outputStream().use { out ->
-            writePdf(out, pages, editedText, textEdited, mode)
-        }
+        file.outputStream().use { out -> write(out, pages, editedText, textEdited, mode) }
         file
     }.getOrNull()
 
-    fun sharePdf(context: Context, file: File) {
+    fun share(context: Context, file: File) {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "application/pdf"
+            type = if (file.extension == "txt") "text/plain" else "application/pdf"
             putExtra(Intent.EXTRA_STREAM, uri)
             putExtra(Intent.EXTRA_SUBJECT, file.nameWithoutExtension)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(intent, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    }
-
-    private fun uniqueFile(dir: File, fileName: String): File {
-        val base = fileName.removeSuffix(".pdf")
-        var candidate = File(dir, fileName)
-        var n = 2
-        while (candidate.exists()) {
-            candidate = File(dir, "${base}_$n.pdf")
-            n++
-        }
-        return candidate
     }
 
     private fun writePdf(

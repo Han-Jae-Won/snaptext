@@ -5,6 +5,7 @@ import com.snaptext.ocr.OcrLanguage
 import com.snaptext.ocr.ReadMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import java.security.KeyStore
 
 enum class OutputMode(val label: String) {
     RESULT("결과 보고 고르기"),
@@ -40,7 +41,6 @@ data class Settings(
     val mergeParagraphs: Boolean = true,
     /** "# 태그만": results hold only the hashtags in the photo. */
     val tagsOnly: Boolean = false,
-    val geminiApiKey: String = "",
     val onboarded: Boolean = false,
 )
 
@@ -55,6 +55,17 @@ class SettingsRepository private constructor(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private val _settings = MutableStateFlow(read())
     val settings: StateFlow<Settings> = _settings
+
+    init {
+        forgetGeminiKey()
+    }
+
+    /** The AI summary is gone: earlier versions may have left its API key (and the key it was encrypted with) here. */
+    private fun forgetGeminiKey() {
+        if (!prefs.contains("geminiApiKey")) return
+        prefs.edit().remove("geminiApiKey").apply()
+        runCatching { KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry("snaptext_secret_v1") }
+    }
 
     private fun read() = Settings(
         output = enumOr(prefs.getString("output", null), OutputMode.RESULT),
@@ -73,14 +84,11 @@ class SettingsRepository private constructor(context: Context) {
         returnAfterSend = prefs.getBoolean("returnAfterSend", false),
         mergeParagraphs = prefs.getBoolean("mergeParagraphs", true),
         tagsOnly = prefs.getBoolean("tagsOnly", false),
-        geminiApiKey = SecretStore.read(prefs, "geminiApiKey"),
         onboarded = prefs.getBoolean("onboarded", false),
     )
 
     fun update(change: (Settings) -> Settings) {
-        val prev = _settings.value
-        val s = change(prev)
-        val trimmedKey = s.geminiApiKey.trim()
+        val s = change(_settings.value)
         prefs.edit()
             .putString("output", s.output.name)
             .putString("targetPackage", s.targetPackage)
@@ -100,8 +108,7 @@ class SettingsRepository private constructor(context: Context) {
             .putBoolean("tagsOnly", s.tagsOnly)
             .putBoolean("onboarded", s.onboarded)
             .apply()
-        if (trimmedKey != prev.geminiApiKey) SecretStore.write(prefs, "geminiApiKey", trimmedKey)
-        _settings.value = s.copy(geminiApiKey = trimmedKey)
+        _settings.value = s
     }
 
     private inline fun <reified E : Enum<E>> enumOr(name: String?, default: E): E =
