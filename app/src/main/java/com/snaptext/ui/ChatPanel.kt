@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -73,12 +74,9 @@ import com.snaptext.ChatTools
 import com.snaptext.DiffPart
 import com.snaptext.ShareHelper
 import com.snaptext.ui.theme.AppShape
-import com.snaptext.ui.theme.ChoiceChip
-import com.snaptext.ui.theme.PrimaryButton
 import com.snaptext.ui.theme.Progress
 import com.snaptext.ui.theme.QuietButton
 import com.snaptext.ui.theme.ReadingText
-import com.snaptext.ui.theme.SecondaryButton
 import com.snaptext.ui.theme.Space
 import com.snaptext.ui.theme.appTween
 import com.snaptext.ui.theme.fieldColors
@@ -113,7 +111,6 @@ fun ChatPanel(
     session: ChatSession,
     text: String,
     layoutTable: () -> String,
-    server: ServerAi,
     onApply: (String) -> Unit,
     onClose: () -> Unit,
 ) {
@@ -180,8 +177,8 @@ fun ChatPanel(
                         }
                     }
                 }
-                Conversation(session, text, server, onApply, Modifier.weight(1f))
-                Questions(session, text) { question, intent -> session.ask(question, intent, text, layoutTable, server) }
+                Conversation(session, text, onApply, Modifier.weight(1f))
+                Questions(session, text) { question, intent -> session.ask(question, intent, text, layoutTable) }
             }
         }
     }
@@ -190,13 +187,13 @@ fun ChatPanel(
 private const val FLING = 1200f
 
 @Composable
-private fun Conversation(session: ChatSession, text: String, server: ServerAi, onApply: (String) -> Unit, modifier: Modifier) {
+private fun Conversation(session: ChatSession, text: String, onApply: (String) -> Unit, modifier: Modifier) {
     val list = rememberLazyListState()
     val messages = session.messages
-    val extras = listOf(session.status, session.pending, session.offer).count { it != null }
-    LaunchedEffect(messages.size, extras) {
-        val last = messages.size + extras - 1
-        if (last >= 0) list.animateScrollToItem(last)
+    LaunchedEffect(messages.size, session.status != null) {
+        val last = messages.size + (if (session.status != null) 1 else 0) - 1
+        // The offset is past the end on purpose: it shows the bottom of a long answer, where the buttons are.
+        if (last >= 0) list.animateScrollToItem(last, Int.MAX_VALUE / 2)
     }
     LazyColumn(
         modifier.fillMaxWidth().padding(horizontal = Space.edge),
@@ -206,19 +203,13 @@ private fun Conversation(session: ChatSession, text: String, server: ServerAi, o
         if (messages.isEmpty() && session.status == null) {
             item {
                 Text(
-                    "읽은 글에 대해 물어보세요. 앱 사용법도 답해 드려요.",
+                    "읽은 글에서 필요한 것을 뽑아 드려요. 앱 사용법도 물어보세요. 모두 폰 안에서만 처리해요.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
         items(messages) { m -> if (m.fromUser) Question(m.text) else Answer(m, text, onApply) }
-        session.offer?.let {
-            item { SecondaryButton(onClick = session::takeOffer) { Text("서버 AI로 요약하기") } }
-        }
-        session.pending?.let { request ->
-            item { Consent(request, session.earlierServerAnswers().isNotEmpty(), { session.agree(server) }, session::decline) }
-        }
         session.status?.let { status ->
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -259,7 +250,8 @@ private fun Answer(m: ChatMessage, currentText: String, onApply: (String) -> Uni
             }
         }
         if (m.style != ChatStyle.INFO) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            // Lines the label up with the answer above it.
+            Row(Modifier.offset(x = (-12).dp), verticalAlignment = Alignment.CenterVertically) {
                 QuietButton(onClick = { ShareHelper.copyToClipboard(context, m.text) }) { Text("복사") }
                 if (m.style == ChatStyle.REWRITE) {
                     // Only while the text is still the one that was rewritten, so later edits are never lost.
@@ -269,24 +261,30 @@ private fun Answer(m: ChatMessage, currentText: String, onApply: (String) -> Uni
                 }
             }
         }
-        val notes = listOfNotNull(
-            "서버에서 처리됨".takeIf { m.viaServer },
-            when {
-                m.style == ChatStyle.INFO -> null
-                m.text.any(Char::isDigit) -> "틀릴 수 있어요. 금액·날짜는 원문과 대조해 주세요."
-                else -> "틀릴 수 있어요."
-            },
-        )
-        if (notes.isNotEmpty()) {
-            Text(notes.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (m.style != ChatStyle.INFO) {
+            Text(
+                if (m.text.any(Char::isDigit)) "틀릴 수 있어요. 금액·날짜는 원문과 대조해 주세요." else "틀릴 수 있어요.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
 
 @Composable
 private fun TableView(tsv: String) {
-    val rows = remember(tsv) { tsv.lines().map { it.split('\t') } }
-    val columns = rows.maxOf { it.size }
+    val columns = remember(tsv) { tsv.lines().maxOf { line -> line.count { it == '\t' } + 1 } }
+    val rows = remember(tsv) {
+        tsv.lines().map { line ->
+            val cells = line.split('\t')
+            // "합계 | 15,500" skips the quantity column: a closing amount belongs under the other amounts.
+            if (cells.size in 2 until columns && cells.last().any(Char::isDigit)) {
+                cells.dropLast(1) + List(columns - cells.size) { "" } + cells.last()
+            } else {
+                cells
+            }
+        }
+    }
     Column(Modifier.fillMaxWidth()) {
         rows.forEach { row ->
             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
@@ -339,28 +337,6 @@ private fun RewriteView(original: String, rewritten: String) {
     )
 }
 
-@Composable
-private fun Consent(request: ServerRequest, withEarlier: Boolean, onAgree: () -> Unit, onDecline: () -> Unit) {
-    Column(
-        Modifier.fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceVariant, AppShape)
-            .padding(16.dp),
-    ) {
-        Text("이 글자를 서버로 보내 처리할까요?", style = MaterialTheme.typography.titleMedium)
-        Text(
-            "읽은 글 ${request.text.trim().length}자와 질문" + (if (withEarlier) ", 앞선 서버 대화" else "") +
-                "를 구글 서버로 보내요. 무료 API 키로 보낸 글은 구글이 제품 개선에 쓸 수 있어요.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(vertical = 8.dp),
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SecondaryButton(onClick = onDecline, modifier = Modifier.weight(1f)) { Text("보내지 않기") }
-            PrimaryButton(onClick = onAgree, modifier = Modifier.weight(1f)) { Text("보내기") }
-        }
-    }
-}
-
 /** The four chips and the input field. */
 @Composable
 private fun Questions(session: ChatSession, text: String, onAsk: (String, ChatIntent) -> Unit) {
@@ -376,12 +352,22 @@ private fun Questions(session: ChatSession, text: String, onAsk: (String, ChatIn
     Column(Modifier.fillMaxWidth().padding(start = Space.edge, end = Space.edge, bottom = Space.small)) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             chips.forEach { chip ->
-                ChoiceChip(
-                    selected = false,
+                // Narrower than ChoiceChip, so all four fit side by side on a 360dp screen.
+                Surface(
                     onClick = { onAsk(chip.label, ChatTools.intentOf(chip)) },
-                    label = { Text(chip.label) },
                     enabled = idle,
-                )
+                    shape = AppShape,
+                    color = MaterialTheme.colorScheme.surface,
+                    contentColor = if (idle) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                ) {
+                    Text(
+                        chip.label,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                    )
+                }
             }
         }
         OutlinedTextField(

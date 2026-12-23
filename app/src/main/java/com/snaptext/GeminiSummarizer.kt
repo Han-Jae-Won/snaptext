@@ -28,12 +28,12 @@ enum class SummaryStyle(val label: String, val instruction: String) {
 
 /** Calls the official Google Gemini API (or falls back to sharing the prompt to the Gemini app). */
 object GeminiSummarizer {
-    const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
+    const val DEFAULT_MODEL = "gemini-2.5-flash"
     const val AI_STUDIO_KEY_URL = "https://aistudio.google.com/apikey"
     private const val GEMINI_APP_PACKAGE = "com.google.android.apps.bard"
     private const val CONNECT_TIMEOUT_MS = 15_000
     private const val READ_TIMEOUT_MS = 30_000
-    const val MAX_INPUT_CHARS = 30_000
+    private const val MAX_INPUT_CHARS = 30_000
 
     fun buildPrompt(text: String, style: SummaryStyle): String {
         val trimmed = text.trim().take(MAX_INPUT_CHARS)
@@ -49,7 +49,7 @@ object GeminiSummarizer {
         401, 403 -> "API 키 인증에 실패했어요. 설정에서 Gemini API 키를 확인해 주세요."
         429 -> "무료 요청 한도를 잠시 초과했어요. 잠시 후 다시 시도해 주세요."
         in 500..599 -> "Google AI 서버가 일시적으로 혼잡해요 ($code). 잠시 후 다시 시도해 주세요."
-        else -> "AI 요청 실패 ($code)${serverMessage?.let { ": $it" }.orEmpty()}"
+        else -> "요약 요청 실패 ($code)${serverMessage?.let { ": $it" }.orEmpty()}"
     }
 
     suspend fun summarize(
@@ -57,23 +57,10 @@ object GeminiSummarizer {
         text: String,
         style: SummaryStyle = SummaryStyle.BULLET,
         model: String = DEFAULT_MODEL,
-    ): Result<String> {
-        if (text.isBlank()) return Result.failure(IllegalArgumentException("요약할 텍스트가 비어 있어요."))
-        return generate(apiKey, listOf(buildPrompt(text, style)), model)
-    }
-
-    /**
-     * Sends a conversation and returns the model's next answer. [turns] alternate between the user and
-     * the model, starting and ending with the user. With [wholeOnly], an answer that was cut short fails.
-     */
-    suspend fun generate(
-        apiKey: String,
-        turns: List<String>,
-        model: String = DEFAULT_MODEL,
-        wholeOnly: Boolean = false,
     ): Result<String> = withContext(Dispatchers.IO) {
         val key = apiKey.trim()
         if (key.isEmpty()) return@withContext Result.failure(IllegalStateException("Gemini API 키가 설정되지 않았어요."))
+        if (text.isBlank()) return@withContext Result.failure(IllegalArgumentException("요약할 텍스트가 비어 있어요."))
 
         var conn: HttpURLConnection? = null
         try {
@@ -87,15 +74,18 @@ object GeminiSummarizer {
                 setRequestProperty("x-goog-api-key", key)
             }
 
-            val contents = JSONArray()
-            turns.forEachIndexed { i, turn ->
-                contents.put(
-                    JSONObject()
-                        .put("role", if (i % 2 == 0) "user" else "model")
-                        .put("parts", JSONArray().put(JSONObject().put("text", turn))),
+            val payload = JSONObject().apply {
+                put(
+                    "contents",
+                    JSONArray().put(
+                        JSONObject().put(
+                            "parts",
+                            JSONArray().put(JSONObject().put("text", buildPrompt(text, style))),
+                        ),
+                    ),
                 )
-            }
-            val payload = JSONObject().put("contents", contents).toString()
+                put("generationConfig", JSONObject().put("temperature", 0.3))
+            }.toString()
 
             conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
 
@@ -112,25 +102,22 @@ object GeminiSummarizer {
                 return@withContext Result.failure(IOException(friendlyHttpError(code, serverMsg)))
             }
 
-            val answer = extractSummaryText(body)
-            when {
-                answer.isBlank() -> Result.failure(IOException("결과를 받지 못했어요. 다시 시도해 주세요."))
-                wholeOnly && finishReason(body) != "STOP" -> Result.failure(IOException("글이 길어 결과가 중간에 끊겼어요. 나눠서 시도해 주세요."))
-                else -> Result.success(answer)
+            val summary = extractSummaryText(body)
+            if (summary.isBlank()) {
+                Result.failure(IOException("요약 결과를 받지 못했어요. 다시 시도해 주세요."))
+            } else {
+                Result.success(summary)
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {
             Result.failure(IOException(e.message ?: "네트워크 연결을 확인해 주세요.", e))
         } catch (e: Throwable) {
-            Result.failure(IOException("처리 중 오류가 발생했어요: ${e.message ?: e.javaClass.simpleName}", e))
+            Result.failure(IOException("요약 중 오류가 발생했어요: ${e.message ?: e.javaClass.simpleName}", e))
         } finally {
             conn?.disconnect()
         }
     }
-
-    private fun finishReason(responseBody: String): String? =
-        JSONObject(responseBody).optJSONArray("candidates")?.optJSONObject(0)?.optString("finishReason")
 
     private fun extractSummaryText(responseBody: String): String {
         val root = JSONObject(responseBody)

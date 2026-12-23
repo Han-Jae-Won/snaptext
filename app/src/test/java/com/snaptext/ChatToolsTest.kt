@@ -32,7 +32,7 @@ class ChatToolsTest {
     @Test
     fun answersTheQuestionsInTheDesignOnThePhone() {
         assertEquals(ChatIntent.Summary, ChatTools.parse("세 줄로 요약해줘"))
-        assertEquals(ChatIntent.Summary, ChatTools.parse("요약"))
+        assertEquals(ChatIntent.Summary, ChatTools.parse("핵심 문장"))
         assertEquals(facts(Fact.DATE, Fact.AMOUNT), ChatTools.parse("날짜와 금액만 모아줘"))
         assertEquals(facts(Fact.PHONE, Fact.ADDRESS), ChatTools.parse("전화번호와 주소만 뽑아줘"))
         assertEquals(facts(Fact.EMAIL), ChatTools.parse("메일 주소 알려줘"))
@@ -45,15 +45,15 @@ class ChatToolsTest {
     }
 
     @Test
-    fun leavesOpenQuestionsToTheServer() {
+    fun admitsWhatItCannotAnswer() {
         listOf(
             "이 계약에서 조심할 점이 뭐야?",
             "환불 금액 조건을 설명해줘",
             "영어로 요약해줘",
             "회의 내용 중 내가 할 일만 요약해줘",
             "제일 비싼 게 뭐야?",
-        ).forEach { assertEquals(it, ChatIntent.Ask, ChatTools.parse(it)) }
-        assertEquals(ChatIntent.FixTypos, ChatTools.parse("오탈자 고쳐줘"))
+            "오탈자 고쳐줘",
+        ).forEach { assertEquals(it, ChatIntent.Unknown, ChatTools.parse(it)) }
     }
 
     @Test

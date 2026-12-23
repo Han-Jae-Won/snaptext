@@ -5,7 +5,7 @@ enum class DocKind { RECEIPT, CARD, GENERAL }
 
 /** The four one-tap questions above the chat's input field. */
 enum class ChatChip(val label: String) {
-    SUMMARY("요약"),
+    SUMMARY("핵심 문장"),
     TABLE("표로 정리"),
     DATES_AMOUNTS("날짜·금액"),
     TRANSLATE("번역"),
@@ -15,7 +15,7 @@ enum class ChatChip(val label: String) {
 
 enum class Fact { DATE, AMOUNT, PHONE, ADDRESS, EMAIL, LINK, ACCOUNT }
 
-/** What a question asks for. Everything except [Ask] and [FixTypos] is answered on the phone. */
+/** What a question asks for. There is no language model: anything else is [Unknown]. */
 sealed interface ChatIntent {
     data class Help(val answer: String) : ChatIntent
     data object Summary : ChatIntent
@@ -26,8 +26,7 @@ sealed interface ChatIntent {
     /** [target] is a language tag (ko, en, ja, zh), or null to pick by the language of the text. */
     data class Translate(val target: String?) : ChatIntent
     data object TidyLines : ChatIntent
-    data object FixTypos : ChatIntent
-    data object Ask : ChatIntent
+    data object Unknown : ChatIntent
 }
 
 /** A piece of a before/after comparison. */
@@ -90,9 +89,8 @@ object ChatTools {
             }
             // "영어로 요약해줘" asks for more than a translation.
             if (!q.contains("요약") && !q.contains("설명")) return ChatIntent.Translate(target)
-            return ChatIntent.Ask
+            return ChatIntent.Unknown
         }
-        if (Regex("오탈자|오타|맞춤법|띄어\\s*쓰기|다듬").containsMatchIn(q)) return ChatIntent.FixTypos
         if (Regex("줄\\s*바꿈|줄\\s*정리|문단\\s*정리").containsMatchIn(q)) return ChatIntent.TidyLines
         if (Regex("(?:^|\\s)표로|표\\s*(?:만들|정리)|엑셀").containsMatchIn(q)) return ChatIntent.Table
         if (Regex("연락처.{0,4}(?:저장|추가|등록)").containsMatchIn(q)) return ChatIntent.Contact
@@ -100,7 +98,7 @@ object ChatTools {
             return ChatIntent.Total
         }
         // Anything with a wish of its own ("회의 부분만 요약", "한 줄로 요약") goes past the plain summary.
-        if (Regex("^(?:이\\s*(?:글|문서|내용)을?\\s*)?(?:(?:세|3)\\s*줄(?:로|만)?\\s*|간단히\\s*|짧게\\s*)?요약\\S*(?:\\s*(?:해\\s*줘|해\\s*주세요|부탁\\S*))?[.!?~]*$").matches(q)) {
+        if (Regex("^(?:이\\s*(?:글|문서|내용)을?\\s*)?(?:(?:세|3)\\s*줄(?:로|만)?\\s*|간단히\\s*|짧게\\s*)?(?:요약|핵심\\s*문장|중요한?\\s*문장)\\S*(?:\\s*(?:해\\s*줘|해\\s*주세요|부탁\\S*))?[.!?~]*$").matches(q)) {
             return ChatIntent.Summary
         }
         if (!explainCue.containsMatchIn(q)) {
@@ -121,7 +119,7 @@ object ChatTools {
                 return ChatIntent.Facts(kinds)
             }
         }
-        return ChatIntent.Ask
+        return ChatIntent.Unknown
     }
 
     // ------------------------------------------------------------ Dates, amounts, contacts

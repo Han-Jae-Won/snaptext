@@ -124,7 +124,6 @@ fun ResultScreen(
     onAwaitHistorySave: suspend () -> Unit = {},
     onSendToPc: (String) -> Unit = {},
     returnAfterSend: Boolean = false,
-    serverChat: Boolean = true,
 ) {
     val context = LocalContext.current
     val r = s.result
@@ -542,7 +541,6 @@ fun ResultScreen(
             layoutTable = {
                 joinLinesAsTable(pieces.filterIndexed { i, _ -> i in selected }.map { it.box to it.text })
             },
-            server = ServerAi(apiKey = geminiApiKey, allowed = serverChat),
             onApply = { text = it },
             onClose = { chatOpen = false },
         )
@@ -834,4 +832,3 @@ private fun dragCrop(c: Rect, h: CropHandle, dx: Float, dy: Float, w: Float, hgt
 
 /** Like coerceIn, but never throws when the range is empty (a frame smaller than the minimum). */
 private fun clamp(v: Float, lo: Float, hi: Float): Float = if (hi < lo) v else v.coerceIn(lo, hi)
-

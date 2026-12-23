@@ -2,6 +2,10 @@ package com.snaptext
 
 /** "How do I …?" answers for the chat. Keep them in step with ui/HelpScreen.kt when a feature changes. */
 object ChatHelp {
+    private const val ABILITIES = "핵심 문장 뽑기, 표로 정리, 날짜·금액·전화번호·주소 뽑기, 합계 확인, 번역, 줄바꿈 정리를 할 수 있어요."
+    /** For questions that would need a language model. */
+    const val CANNOT = "그 질문에는 답할 수 없어요. $ABILITIES"
+
     private class Entry(val words: Regex, val answer: String)
 
     // A question about using the app, rather than about the text in the photo.
@@ -13,7 +17,7 @@ object ChatHelp {
         Entry(Regex("(?i)pdf"), "결과 화면의 ··· 메뉴에서 \"PDF로 저장\"을 누르세요."),
         Entry(Regex("기록|예전에\\s*찍|지난\\s*사진"), "카메라 화면 오른쪽 위 시계 버튼이 최근 기록이에요. 찍은 사진과 글이 함께 저장돼 있어요."),
         Entry(Regex("(?i)api\\s*키|제미나이|gemini"), "카메라 화면의 설정에서 \"Gemini API 키\"를 누르고 키를 넣으세요. 같은 창의 \"무료 키 발급\"에서 받을 수 있어요."),
-        Entry(Regex("서버|인터넷|개인\\s*정보|안전"), "글자 읽기와 챗봇의 기본 기능은 폰 안에서만 처리해요. 서버 AI는 보내기 전에 매번 묻고, 설정의 \"챗봇에서 서버 AI 쓰기\"로 아예 끌 수 있어요."),
+        Entry(Regex("서버|인터넷|개인\\s*정보|안전"), "글자 읽기와 이 대화는 폰 안에서만 처리해요. ··· 메뉴의 \"AI 요약\"을 쓸 때만 글이 구글로 보내져요."),
         Entry(Regex("엑셀|표로"), "아래 \"표로 정리\"를 누르거나 \"표로 정리해줘\"라고 적으세요. 복사해서 엑셀이나 구글 시트에 붙이면 칸이 나뉘어요."),
         Entry(Regex("번역"), "아래 \"번역\"을 누르거나 \"일본어로 번역해줘\"처럼 적으세요. 언어마다 처음 한 번만 데이터를 받아요."),
         Entry(Regex("(?i)pc|컴퓨터|노트북"), "결과 화면의 \"PC로\" 버튼을 누르세요. 보내는 방법은 설정의 \"PC로 보내기\"에서 골라요."),
@@ -35,7 +39,7 @@ object ChatHelp {
     fun answer(question: String): String? {
         val q = question.trim()
         if (general.matches(q)) {
-            return "요약, 표로 정리, 날짜·금액·전화번호·주소 뽑기, 번역, 줄바꿈 정리를 할 수 있어요. \"PDF로 어떻게 저장해요?\"처럼 앱 사용법도 물어보세요."
+            return "$ABILITIES \"PDF로 어떻게 저장해요?\"처럼 앱 사용법도 물어보세요."
         }
         if (!howCue.containsMatchIn(q)) return null
         return entries.firstOrNull { it.words.containsMatchIn(q) }?.answer

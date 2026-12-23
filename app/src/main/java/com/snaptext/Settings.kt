@@ -34,8 +34,6 @@ data class Settings(
     /** "# 태그만": results hold only the hashtags in the photo. */
     val tagsOnly: Boolean = false,
     val geminiApiKey: String = "",
-    /** Off: the chat on the result screen never offers to send text to a server. */
-    val serverChat: Boolean = true,
     val onboarded: Boolean = false,
 )
 
@@ -65,7 +63,6 @@ class SettingsRepository private constructor(context: Context) {
         returnAfterSend = prefs.getBoolean("returnAfterSend", false),
         mergeParagraphs = prefs.getBoolean("mergeParagraphs", true),
         tagsOnly = prefs.getBoolean("tagsOnly", false),
-        serverChat = prefs.getBoolean("serverChat", true),
         geminiApiKey = SecretStore.read(prefs, "geminiApiKey"),
         onboarded = prefs.getBoolean("onboarded", false),
     )
@@ -88,7 +85,6 @@ class SettingsRepository private constructor(context: Context) {
             .putBoolean("returnAfterSend", s.returnAfterSend)
             .putBoolean("mergeParagraphs", s.mergeParagraphs)
             .putBoolean("tagsOnly", s.tagsOnly)
-            .putBoolean("serverChat", s.serverChat)
             .putBoolean("onboarded", s.onboarded)
             .apply()
         if (trimmedKey != prev.geminiApiKey) SecretStore.write(prefs, "geminiApiKey", trimmedKey)
