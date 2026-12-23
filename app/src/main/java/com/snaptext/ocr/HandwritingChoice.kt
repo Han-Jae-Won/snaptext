@@ -10,11 +10,14 @@ enum class ReadMode(val label: String) {
 
 /** Decides when a photo is read again as handwriting, and which of the two readings to show. */
 object HandwritingChoice {
-    /** Mean ML Kit confidence below which the photo may be handwriting. */
-    private const val PRINT_SURE = 0.75f
+    /**
+     * Mean ML Kit confidence below which the photo may be handwriting. Measured: 8 handwriting photos gave
+     * 0 to 0.48; printed text 0.63 (moiré on a monitor) and up.
+     */
+    private const val PRINT_SURE = 0.55f
     /** With this little text the confidence says nothing. */
     private const val FEW_LETTERS = 5
-    /** Handwriting confidence below which the reading is mostly wrong. */
+    /** Handwriting confidence below which too much is wrong. Measured: neat memos 0.88 and up, a marker photo with a third wrong 0.72. */
     private const val HAND_READABLE = 0.75f
 
     /** Whether the print reading [print] is poor enough to try the handwriting model. */

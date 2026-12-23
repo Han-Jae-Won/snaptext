@@ -585,19 +585,21 @@ fun ResultScreen(
             }
             Spacer(Modifier.height(8.dp))
             // With "보낸 뒤 카메라로 돌아가기", each send closes the result so the next shot is one tap away.
+            // A guess nobody has looked at should not be sent.
+            val canUse = text.isNotBlank() && (!hardToRead || showGuess)
             fun sent() { if (returnAfterSend) onRetake() }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PrimaryButton(
                     onClick = { textUsed(text); ShareHelper.copyToClipboard(context, text); sent() },
-                    enabled = text.isNotBlank(),
+                    enabled = canUse,
                     modifier = Modifier.weight(1f),
                 ) { ButtonLabel("복사") }
                 SecondaryButton(
                     onClick = { textUsed(text); ShareHelper.openShareSheet(context, text); sent() },
-                    enabled = text.isNotBlank(),
+                    enabled = canUse,
                     modifier = Modifier.weight(1f),
                 ) { ButtonLabel("공유") }
-                IconButton(onClick = { chatOpen = true }, enabled = text.isNotBlank()) {
+                IconButton(onClick = { chatOpen = true }, enabled = canUse) {
                     Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = "챗봇에게 물어보기")
                 }
             }
@@ -605,7 +607,7 @@ fun ResultScreen(
                 QuietButton(onClick = { retake() }, modifier = Modifier.weight(1f)) { Text("다시 찍기") }
                 QuietButton(
                     onClick = { textUsed(text); onSendToPc(text); sent() },
-                    enabled = text.isNotBlank(),
+                    enabled = canUse,
                     modifier = Modifier.weight(1f),
                 ) { Text("PC로") }
             }
@@ -692,7 +694,7 @@ private fun HandwritingOffer(
                     detail = "이 사진을 손글씨로 다시 읽어요. 고친 글은 새로 읽은 글로 바뀌어요."
                 }
                 is HandwritingModel.State.Failed -> {
-                    title = "손글씨 인식을 준비하지 못했어요"
+                    title = "손글씨 인식을 못 받았어요"
                     detail = model.reason.message
                 }
                 HandwritingModel.State.Missing -> {

@@ -18,6 +18,8 @@ class HandwritingReader(detector: File, recognizer: File, dictionary: File) : Au
     private val env = OrtEnvironment.getEnvironment()
     private val options = OrtSession.SessionOptions().apply {
         setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(2, 4))
+        // Idle threads would otherwise keep a core busy waiting, which only heats the phone.
+        addConfigEntry("session.intra_op.allow_spinning", "0")
     }
     private val det = env.createSession(detector.path, options)
     private val rec = try {
