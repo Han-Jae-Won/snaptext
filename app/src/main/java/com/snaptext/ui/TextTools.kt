@@ -21,13 +21,9 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -42,13 +38,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.google.android.gms.tasks.Task
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.nl.languageid.LanguageIdentification
 import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.TranslatorOptions
+import com.snaptext.ui.theme.ChoiceChip
+import com.snaptext.ui.theme.PrimaryButton
+import com.snaptext.ui.theme.Progress
+import com.snaptext.ui.theme.QuietButton
+import com.snaptext.ui.theme.SecondaryButton
+import com.snaptext.ui.theme.quietCheckboxColors
 import com.snaptext.AmountKind
 import com.snaptext.Amounts
 import com.snaptext.ShareHelper
@@ -210,12 +211,12 @@ fun TranslateDialog(sourceText: String, onApply: (String) -> Unit, onDismiss: ()
         title = { Text("번역") },
         text = {
             Column {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     targets.forEach { lang ->
-                        FilterChip(
+                        ChoiceChip(
                             selected = target == lang.code,
                             onClick = { if (!busy) target = lang.code },
-                            label = { Text(lang.label, fontSize = 12.sp) },
+                            label = { Text(lang.label, style = MaterialTheme.typography.bodySmall) },
                         )
                     }
                 }
@@ -223,9 +224,9 @@ fun TranslateDialog(sourceText: String, onApply: (String) -> Unit, onDismiss: ()
                 val r = result
                 if (r == null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(10.dp))
-                        Text(status, fontSize = 13.sp)
+                        if (busy) Progress()
+                        Spacer(Modifier.width(12.dp))
+                        Text(status, style = MaterialTheme.typography.bodyMedium)
                     }
                 } else {
                     SelectionContainer {
@@ -235,14 +236,14 @@ fun TranslateDialog(sourceText: String, onApply: (String) -> Unit, onDismiss: ()
             }
         },
         confirmButton = {
-            TextButton(enabled = result != null, onClick = {
+            PrimaryButton(enabled = result != null, onClick = {
                 result?.let { ShareHelper.copyToClipboard(context, it, "번역을 복사했어요.") }
             }) { Text("복사") }
         },
         dismissButton = {
             Row {
-                TextButton(enabled = result != null, onClick = { result?.let(onApply); onDismiss() }) { Text("결과에 넣기") }
-                TextButton(onClick = onDismiss) { Text("닫기") }
+                QuietButton(enabled = result != null, onClick = { result?.let(onApply); onDismiss() }) { Text("결과에 넣기") }
+                QuietButton(onClick = onDismiss) { Text("닫기") }
             }
         },
     )
@@ -276,35 +277,35 @@ fun AmountDialog(text: String, onDismiss: () -> Unit) {
                             },
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Checkbox(checked = i in picked, onCheckedChange = { picked = if (it) picked + i else picked - i })
+                            Checkbox(colors = quietCheckboxColors(), checked = i in picked, onCheckedChange = { picked = if (it) picked + i else picked - i })
                             Text(
                                 a.line,
                                 modifier = Modifier.weight(1f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                fontSize = 13.sp,
+                                style = MaterialTheme.typography.bodyMedium,
                                 color = if (a.kind == AmountKind.ITEM) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
                 }
-                HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 Text("합계 ${Amounts.format(sum)}", fontWeight = FontWeight.Bold)
                 if (receiptTotal != null && receiptTotal != sum) {
-                    Text("영수증 합계 ${Amounts.format(receiptTotal)}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("영수증 합계 ${Amounts.format(receiptTotal)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Spacer(Modifier.size(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("나눌 사람", modifier = Modifier.weight(1f))
-                    OutlinedButton(onClick = { if (people > 1) people-- }) { Text("−") }
-                    Text("${people}명", modifier = Modifier.padding(horizontal = 10.dp))
-                    OutlinedButton(onClick = { if (people < 50) people++ }) { Text("+") }
+                    SecondaryButton(onClick = { if (people > 1) people-- }) { Text("−") }
+                    Text("${people}명", modifier = Modifier.padding(horizontal = 12.dp))
+                    SecondaryButton(onClick = { if (people < 50) people++ }) { Text("+") }
                 }
-                if (people > 1) Text("1인당 ${Amounts.format(each)}", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+                if (people > 1) Text("1인당 ${Amounts.format(each)}", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
             }
         },
         confirmButton = {
-            TextButton(enabled = amounts.isNotEmpty(), onClick = {
+            PrimaryButton(enabled = amounts.isNotEmpty(), onClick = {
                 val msg = if (people > 1) {
                     "합계 ${Amounts.format(sum)} / ${people}명 · 1인당 ${Amounts.format(each)}"
                 } else {
@@ -313,7 +314,7 @@ fun AmountDialog(text: String, onDismiss: () -> Unit) {
                 ShareHelper.copyToClipboard(context, msg, "복사했어요 · $msg")
             }) { Text("복사") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("닫기") } },
+        dismissButton = { QuietButton(onClick = onDismiss) { Text("닫기") } },
     )
 }
 
@@ -344,29 +345,29 @@ fun NounsDialog(text: String, onApply: (String) -> Unit, onDismiss: () -> Unit) 
                 when {
                     failed -> Text("명사를 뽑지 못했어요.")
                     nouns == null -> Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(10.dp))
-                        Text("사전을 불러오는 중… (처음 한 번만 잠깐 걸려요)", fontSize = 13.sp)
+                        Progress()
+                        Spacer(Modifier.width(12.dp))
+                        Text("사전을 불러오는 중… (처음 한 번만 잠깐 걸려요)", style = MaterialTheme.typography.bodyMedium)
                     }
                     shown.isEmpty() -> Text("명사를 찾지 못했어요.")
                     else -> {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            FilterChip(selected = !byCount, onClick = { byCount = false }, label = { Text("나온 순", fontSize = 12.sp) })
-                            FilterChip(selected = byCount, onClick = { byCount = true }, label = { Text("많이 나온 순", fontSize = 12.sp) })
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ChoiceChip(selected = !byCount, onClick = { byCount = false }, label = { Text("나온 순", style = MaterialTheme.typography.bodySmall) })
+                            ChoiceChip(selected = byCount, onClick = { byCount = true }, label = { Text("많이 나온 순", style = MaterialTheme.typography.bodySmall) })
                         }
                         Text(
                             "누르면 빼고, 다시 누르면 넣어요.",
-                            fontSize = 12.sp,
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(vertical = 4.dp),
                         )
                         androidx.compose.foundation.layout.FlowRow(
                             Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             shown.forEach { n ->
                                 val off = n.word in removed
-                                FilterChip(
+                                ChoiceChip(
                                     selected = !off,
                                     onClick = { removed = if (off) removed - n.word else removed + n.word },
                                     label = {
@@ -383,14 +384,14 @@ fun NounsDialog(text: String, onApply: (String) -> Unit, onDismiss: () -> Unit) 
             }
         },
         confirmButton = {
-            TextButton(enabled = kept.isNotEmpty(), onClick = {
+            PrimaryButton(enabled = kept.isNotEmpty(), onClick = {
                 ShareHelper.copyToClipboard(context, kept.joinToString("\n"), "명사 ${kept.size}개를 복사했어요.")
             }) { Text("복사") }
         },
         dismissButton = {
             Row {
-                TextButton(enabled = kept.isNotEmpty(), onClick = { onApply(kept.joinToString("\n")); onDismiss() }) { Text("결과에 넣기") }
-                TextButton(onClick = onDismiss) { Text("닫기") }
+                QuietButton(enabled = kept.isNotEmpty(), onClick = { onApply(kept.joinToString("\n")); onDismiss() }) { Text("결과에 넣기") }
+                QuietButton(onClick = onDismiss) { Text("닫기") }
             }
         },
     )

@@ -163,14 +163,14 @@ object PcServer {
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>스냅텍스트</title>
 <style>
-body{font-family:-apple-system,"Malgun Gothic",sans-serif;max-width:760px;margin:24px auto;padding:0 16px;background:#f5f6f8;color:#1b1c1f}
-h1{font-size:20px;margin:0 0 4px}.sub{color:#666;font-size:13px;margin-bottom:16px}
-.card{background:#fff;border-radius:14px;padding:14px 16px;margin:10px 0;box-shadow:0 1px 3px rgba(0,0,0,.08)}
-.meta{display:flex;justify-content:space-between;align-items:center;color:#888;font-size:12px;margin-bottom:6px}
-pre{white-space:pre-wrap;word-break:break-word;margin:0;font:15px/1.5 inherit}
-button{border:0;border-radius:10px;background:#2f6bff;color:#fff;padding:7px 14px;font-size:13px;cursor:pointer}
-button.done{background:#2e9d5b}input{font-size:22px;letter-spacing:4px;width:200px;text-transform:uppercase;text-align:center;padding:8px;border-radius:10px;border:1px solid #ccc}
-.new{outline:2px solid #2f6bff}
+body{font-family:-apple-system,"Malgun Gothic",sans-serif;max-width:760px;margin:24px auto;padding:0 16px;background:#f5f5f4;color:#1a1a1a}
+h1{font-size:20px;margin:0 0 4px}.sub{color:#6b6b6b;font-size:13px;margin-bottom:16px}
+.card{background:#fff;border:1px solid #e7e7e5;border-radius:12px;padding:16px;margin:12px 0}
+.meta{display:flex;justify-content:space-between;align-items:center;color:#6b6b6b;font-size:12px;margin-bottom:6px}
+pre{white-space:pre-wrap;word-break:break-word;margin:0;font:16px/1.6 inherit}
+button{border:0;border-radius:12px;background:#0e7c6b;color:#fff;padding:7px 14px;font-size:13px;cursor:pointer}
+button.done{background:#1a1a1a}input{font-size:22px;letter-spacing:4px;width:200px;text-transform:uppercase;text-align:center;padding:8px;border-radius:12px;border:1px solid #d9d9d6}
+.new{border-color:#1a1a1a}
 </style></head><body>
 <h1>스냅텍스트</h1><div class="sub" id="status">폰에서 "PC로"를 누르면 여기에 바로 나타나요.</div>
 <div id="login" style="display:none" class="card">폰 설정 화면에 보이는 8자리 코드를 넣어 주세요. (예: ABCD-EFGH)<br><br>

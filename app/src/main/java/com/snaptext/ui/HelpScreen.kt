@@ -1,31 +1,22 @@
 package com.snaptext.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.snaptext.ui.theme.AppCard
+import com.snaptext.ui.theme.ScreenSurface
+import com.snaptext.ui.theme.ScreenTitle
+import com.snaptext.ui.theme.Space
 
 private class HelpTopic(val title: String, val lines: List<String>)
 
@@ -33,7 +24,7 @@ private val topics = listOf(
     HelpTopic(
         "찍기",
         listOf(
-            "글자에 카메라를 대고 가운데 동그라미를 누르면 돼요.",
+            "글자에 카메라를 대고 아래 청록색 동그라미를 누르면 돼요.",
             "볼륨 버튼으로도 찍혀요.",
             "화면을 톡 누르면 초점이 맞고, 두 손가락으로 벌리면 커져요.",
         ),
@@ -41,7 +32,7 @@ private val topics = listOf(
     HelpTopic(
         "찍은 다음에 할 일 고르기",
         listOf(
-            "셔터 위 글자를 누르거나 옆으로 밀어서 골라요.",
+            "촬영 버튼 위 글자를 누르거나 옆으로 밀어서 골라요.",
             "결과 보기: 읽은 글을 보고 고친 다음 복사하거나 보내요.",
             "바로 복사: 찍자마자 복사돼요. 다른 앱에 붙여 넣기만 하면 돼요.",
             "앱으로: 설정에서 고른 앱(카카오톡 등)으로 바로 보내요.",
@@ -52,7 +43,7 @@ private val topics = listOf(
     HelpTopic(
         "# 태그만 뽑기",
         listOf(
-            "카메라 위쪽의 \"# 태그만\"을 눌러 노랗게 켜고 찍으면 #사과 같은 태그만 나와요. 다시 누르면 꺼져요.",
+            "카메라 위쪽의 \"# 태그만\"을 눌러 하얗게 켜고 찍으면 #사과 같은 태그만 나와요. 다시 누르면 꺼져요.",
             "바로 복사, 앱으로, 연속 촬영에서도 태그만 나가요.",
             "이미 찍은 글은 결과 화면의 ··· 메뉴에서 \"# 태그만 뽑기\"를 누르면 돼요.",
             "최근 기록에는 전체 글이 그대로 남아요.",
@@ -61,7 +52,7 @@ private val topics = listOf(
     HelpTopic(
         "결과 화면",
         listOf(
-            "사진 위 파란 줄을 누르면 그 줄을 빼거나 다시 넣어요.",
+            "사진 위에 표시된 줄을 누르면 그 줄을 빼거나 다시 넣어요. 작아서 누르기 어려우면 사진 오른쪽 아래 버튼으로 크게 봐요.",
             "일부만 필요하면 \"부분 선택\"을 누르세요. 네모 틀이 나오면 모서리나 테두리를 끌어 크기를, 가운데를 끌어 위치를 맞춰요. 틀 안의 글만 남아요.",
             "아래 글은 직접 고칠 수 있어요.",
             "\"문단 합치기\"를 누르면 줄바꿈을 그대로 둘지, 문장을 이어 붙일지 바뀌어요.",
@@ -140,7 +131,7 @@ private val topics = listOf(
     HelpTopic(
         "최근 기록",
         listOf(
-            "오른쪽 아래 시계 버튼이에요. 찍은 사진과 글이 함께 저장돼요.",
+            "카메라 오른쪽 위 시계 버튼이에요. 찍은 사진과 글이 함께 저장돼요.",
             "핀을 누르면 위에 고정되고, 길게 누르면 여러 개를 골라 한 번에 복사하거나 지울 수 있어요.",
         ),
     ),
@@ -150,7 +141,7 @@ private val topics = listOf(
             "밝은 곳에서, 조금 더 가까이, 흔들리지 않게 찍어 보세요.",
             "사진이 흔들렸으면 결과 위에 알려 드려요. 자동 촬영 중이면 알아서 한 번 더 찍어요.",
             "작은 글씨, 어두운 사진, 모니터를 찍은 사진은 앱이 알아서 한두 번 더 읽어 보고 더 잘 나온 결과를 보여 줘요.",
-            "어두우면 왼쪽 위 번개 버튼으로 플래시나 손전등을 켜요.",
+            "어두우면 촬영 버튼 오른쪽 번개 버튼으로 플래시나 손전등을 켜요.",
             "영어와 숫자만 있으면 ··· 메뉴의 \"영문으로 다시 읽기\"가 더 정확해요.",
         ),
     ),
@@ -169,24 +160,17 @@ private val topics = listOf(
 @Composable
 fun HelpScreen(onClose: () -> Unit) {
     BackHandler(onBack = onClose)
-    Column(
-        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).statusBarsPadding().navigationBarsPadding(),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로") }
-            Text("도움말", style = MaterialTheme.typography.titleLarge)
-        }
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+    ScreenSurface {
+        ScreenTitle("도움말", onBack = onClose)
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Space.edge, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(Space.item),
+        ) {
             topics.forEach { topic ->
-                Column(
-                    Modifier.fillMaxWidth().padding(vertical = 6.dp)
-                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(16.dp))
-                        .padding(16.dp),
-                ) {
-                    Text(topic.title, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                    Spacer(Modifier.height(6.dp))
-                    topic.lines.forEach { line ->
-                        Text("·  $line", fontSize = 15.sp, lineHeight = 22.sp, modifier = Modifier.padding(vertical = 2.dp))
+                AppCard {
+                    Column(Modifier.padding(Space.card), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(topic.title, style = MaterialTheme.typography.titleMedium)
+                        topic.lines.forEach { line -> Text(line, style = MaterialTheme.typography.bodyMedium) }
                     }
                 }
             }
