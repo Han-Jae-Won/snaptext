@@ -127,6 +127,12 @@ fun SettingsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> Uni
             onCheckedChange = { checked -> onChange { it.copy(autoCapture = checked) } },
         )
         ToggleRow(
+            title = "문서 반듯하게 펴기",
+            subtitle = "사진에서 종이를 찾아 배경을 잘라내고 기울기를 바로잡아요",
+            checked = settings.straightenPage,
+            onCheckedChange = { checked -> onChange { it.copy(straightenPage = checked) } },
+        )
+        ToggleRow(
             title = "기본 문단 합치기",
             subtitle = "줄 끝에서 끊긴 문장을 자동으로 한 줄로 이어 붙여요",
             checked = settings.mergeParagraphs,

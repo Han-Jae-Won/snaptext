@@ -9,11 +9,14 @@ import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.coroutines.suspendCoroutine
+import kotlin.math.max
 import kotlin.math.min
 
 /** Lightweight live-preview detection result in upright image coordinates. */
@@ -22,6 +25,8 @@ data class LiveScanResult(
     val imageWidth: Int,
     val imageHeight: Int,
     val codes: List<LiveCode> = emptyList(),
+    /** The page the camera is looking at, if its outline is clear. */
+    val page: PageQuad? = null,
 )
 
 /** A QR code or barcode seen in the live preview. */
@@ -139,6 +144,22 @@ object MlKitOcr {
     }
 
     /**
+     * The page in [src] cut out and flattened, or null when there is no clear page or cutting it out would
+     * lose text. Takes one quick extra look at the text, only when a page was found.
+     */
+    suspend fun straightenPage(src: Bitmap, lang: OcrLanguage): Bitmap? {
+        val page = withContext(Dispatchers.Default) { PageStraightener.find(src) } ?: return null
+        val small = ImageQuality.scaledTo(src, PAGE_CHECK_SIDE)
+        val pieces = try {
+            read(small, if (lang == OcrLanguage.ENGLISH) latin else korean).scaled(src.width.toFloat() / small.width)
+        } finally {
+            if (small !== src) small.recycle()
+        }
+        if (!pageKeepsText(page, pieces, margin = max(src.width, src.height) * 0.01f)) return null
+        return withContext(Dispatchers.Default) { PageStraightener.flatten(src, page) }
+    }
+
+    /**
      * One ML Kit pass. ML Kit can't be stopped midway and keeps using [bitmap] until it finishes, so a
      * cancelled read still waits for it: callers recycle the bitmap as soon as this returns or throws.
      */
@@ -245,6 +266,7 @@ object MlKitOcr {
     }
 
     private const val BASE_SIDE = 2560
+    private const val PAGE_CHECK_SIDE = 1280
     private const val MAX_SIDE = 4096
     /** Median line height (px at BASE_SIDE) below which the text counts as small. */
     private const val SMALL_TEXT_PX = 24f
@@ -257,6 +279,7 @@ object MlKitOcr {
         bitmap: Bitmap,
         rotationDegrees: Int,
         lang: OcrLanguage,
+        findPage: Boolean,
         onResult: (LiveScanResult) -> Unit,
         onComplete: () -> Unit,
     ) {
@@ -264,6 +287,7 @@ object MlKitOcr {
         val rotated = rotationDegrees == 90 || rotationDegrees == 270
         val uprightW = if (rotated) bitmap.height else bitmap.width
         val uprightH = if (rotated) bitmap.width else bitmap.height
+        val page = if (findPage) runCatching { PageStraightener.find(bitmap, rotationDegrees) }.getOrNull() else null
         val image = InputImage.fromBitmap(bitmap, rotationDegrees)
         // Codes first (fast), then text; the bitmap is freed once both are done.
         barcodes.process(image).continueWith { task ->
@@ -277,7 +301,7 @@ object MlKitOcr {
                         if (pts.size != 4 || line.text.isBlank()) return@mapNotNull null
                         TextBox(pts.map { Pt(it.x.toFloat(), it.y.toFloat()) }, line.confidence)
                     }
-                    onResult(LiveScanResult(boxes, uprightW, uprightH, codes))
+                    onResult(LiveScanResult(boxes, uprightW, uprightH, codes, page))
                 }
                 .addOnCompleteListener {
                     bitmap.recycle()
