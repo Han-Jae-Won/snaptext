@@ -25,16 +25,22 @@ import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.view.CameraController
 import androidx.camera.view.LifecycleCameraController
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.ripple
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -55,25 +61,21 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Brightness6
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.FlashOff
-import androidx.compose.material.icons.filled.FlashOn
-import androidx.compose.material.icons.filled.FlashlightOn
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material.icons.filled.QrCode2
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Brightness6
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.FlashOff
+import androidx.compose.material.icons.outlined.FlashOn
+import androidx.compose.material.icons.outlined.FlashlightOn
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.QrCode2
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -90,7 +92,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
@@ -102,13 +103,20 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.snaptext.ui.theme.AppShape
+import com.snaptext.ui.theme.OnCamera
+import com.snaptext.ui.theme.PrimaryButton
+import com.snaptext.ui.theme.Progress
+import com.snaptext.ui.theme.QuietButton
+import com.snaptext.ui.theme.Space
+import com.snaptext.ui.theme.appTween
+import com.snaptext.ui.theme.pressScale
 import com.snaptext.IncomingImage
 import com.snaptext.LaunchAction
 import com.snaptext.OutputMode
@@ -270,8 +278,8 @@ private fun CameraContent(
             val isAuto = autoShot
             view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
             scope.launch {
-                flash.snapTo(0.5f)
-                flash.animateTo(0f, tween(220))
+                flash.snapTo(0.4f)
+                flash.animateTo(0f, appTween())
             }
             vm.onCaptureStarted()
             activeController.takePicture(
@@ -319,31 +327,31 @@ private fun CameraContent(
                 Column {
                     if (g.address != null) {
                         val displayCode = com.snaptext.PcToken.display(g.code)
-                        Text("PC 브라우저 주소창에 입력:", fontSize = 14.sp)
+                        Text("PC 브라우저 주소창에 입력:", style = MaterialTheme.typography.bodyMedium)
                         Spacer(Modifier.height(4.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(g.address, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                            TextButton(onClick = { ShareHelper.copyToClipboard(context, g.address, "주소를 복사했어요.") }) {
+                            Text(g.address, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                            QuietButton(onClick = { ShareHelper.copyToClipboard(context, g.address, "주소를 복사했어요.") }) {
                                 Text("복사")
                             }
                         }
                         Spacer(Modifier.height(8.dp))
-                        Text("코드", fontSize = 14.sp)
+                        Text("코드", style = MaterialTheme.typography.bodyMedium)
                         Spacer(Modifier.height(4.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(displayCode, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                            TextButton(onClick = { ShareHelper.copyToClipboard(context, displayCode, "코드를 복사했어요.") }) {
+                            Text(displayCode, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                            QuietButton(onClick = { ShareHelper.copyToClipboard(context, displayCode, "코드를 복사했어요.") }) {
                                 Text("복사")
                             }
                         }
                         Spacer(Modifier.height(8.dp))
-                        Text("폰과 PC가 같은 Wi-Fi여야 해요. 보낸 글은 그 페이지에 나타나요.", fontSize = 13.sp)
+                        Text("폰과 PC가 같은 Wi-Fi여야 해요. 보낸 글은 그 페이지에 나타나요.", style = MaterialTheme.typography.bodyMedium)
                     } else {
-                        Text("폰과 PC를 같은 Wi-Fi에 연결한 뒤 다시 눌러 주세요.", fontSize = 14.sp)
+                        Text("폰과 PC를 같은 Wi-Fi에 연결한 뒤 다시 눌러 주세요.", style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = vm::dismissPcGuide) { Text("닫기") } },
+            confirmButton = { QuietButton(onClick = vm::dismissPcGuide) { Text("닫기") } },
         )
     }
     // A QR link opens only after the full address is shown and confirmed.
@@ -356,15 +364,15 @@ private fun CameraContent(
                 Column {
                     Text(com.snaptext.ocr.qrLinkHost(url).orEmpty(), fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(4.dp))
-                    Text(url, fontSize = 13.sp)
+                    Text(url, style = MaterialTheme.typography.bodyMedium)
                     com.snaptext.ocr.qrLinkWarning(url)?.let {
                         Spacer(Modifier.height(8.dp))
-                        Text(it, fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
+                        Text(it, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
+                PrimaryButton(onClick = {
                     confirmUrl = null
                     runCatching {
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -372,7 +380,7 @@ private fun CameraContent(
                 }) { Text("열기") }
             },
             dismissButton = {
-                TextButton(onClick = {
+                QuietButton(onClick = {
                     confirmUrl = null
                     ShareHelper.copyToClipboard(context, url, "링크를 복사했어요.")
                 }) { Text("복사만") }
@@ -467,84 +475,57 @@ private fun CameraContent(
             ) {
                 Text("문서를 찍으려면 카메라 권한이 필요해요.", color = Color.White)
                 Spacer(Modifier.height(12.dp))
-                Button(onClick = onRequestPermission) { Text("권한 허용") }
+                PrimaryButton(onClick = onRequestPermission) { Text("권한 허용") }
             }
         }
 
-        // Top bar
-        Column(Modifier.fillMaxWidth().statusBarsPadding().padding(8.dp)) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (hasPermission) {
-                        IconButton(onClick = {
-                            lightMode = when (lightMode) {
-                                LightMode.OFF -> LightMode.FLASH
-                                LightMode.FLASH -> LightMode.TORCH
-                                LightMode.TORCH -> LightMode.OFF
+        // Top bar: a small title, then the quiet actions
+        Column(
+            Modifier.fillMaxWidth().background(OnCamera.shade).statusBarsPadding()
+                .padding(start = Space.edge, end = 8.dp, top = 4.dp, bottom = 4.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (settings.language == OcrLanguage.ENGLISH) "스냅텍스트 · 영문" else "스냅텍스트",
+                    color = OnCamera.ink,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                // "사진 공유" reads no text, so the tag switch has nothing to do there.
+                if (hasPermission && currentMode != CaptureMode.PHOTO) {
+                    val on = settings.tagsOnly
+                    Text(
+                        "# 태그만",
+                        color = if (on) Color.Black else OnCamera.ink,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
+                        maxLines = 1,
+                        modifier = Modifier.clip(AppShape)
+                            .background(if (on) Color.White else Color.Transparent)
+                            .border(1.dp, if (on) Color.White else OnCamera.inkSoft, AppShape)
+                            .toggleable(value = on, role = Role.Switch) { checked ->
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                vm.updateSettings { it.copy(tagsOnly = checked) }
                             }
-                        }) {
-                            Icon(
-                                when (lightMode) {
-                                    LightMode.OFF -> Icons.Filled.FlashOff
-                                    LightMode.FLASH -> Icons.Filled.FlashOn
-                                    LightMode.TORCH -> Icons.Filled.FlashlightOn
-                                },
-                                contentDescription = when (lightMode) {
-                                    LightMode.OFF -> "플래시 꺼짐"
-                                    LightMode.FLASH -> "플래시 켜짐"
-                                    LightMode.TORCH -> "손전등 켜짐"
-                                },
-                                tint = if (lightMode == LightMode.TORCH) Color(0xFFFFD54F) else Color.White,
-                            )
-                        }
-                        if (exposureRange != null) {
-                            IconButton(onClick = { showExposure = !showExposure }) {
-                                Icon(
-                                    Icons.Filled.Brightness6,
-                                    contentDescription = "밝기 조절",
-                                    tint = if (showExposure || exposureIndex != 0) Color(0xFFFFD54F) else Color.White,
-                                )
-                            }
-                        }
-                    } else {
-                        Spacer(Modifier.size(48.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
+                if (hasPermission && exposureRange != null) {
+                    IconButton(onClick = { showExposure = !showExposure }) {
+                        Icon(
+                            Icons.Outlined.Brightness6,
+                            contentDescription = "밝기 조절",
+                            tint = if (showExposure || exposureIndex != 0) OnCamera.ink else OnCamera.inkSoft,
+                        )
                     }
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (settings.language == OcrLanguage.ENGLISH) {
-                        Text(
-                            "영문",
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            modifier = Modifier.background(Color(0x88000000), RoundedCornerShape(12.dp))
-                                .clickable { showSettings = true }
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                        )
-                    }
-                    // "사진 공유" reads no text, so the tag switch has nothing to do there.
-                    if (hasPermission && currentMode != CaptureMode.PHOTO) {
-                        val on = settings.tagsOnly
-                        Text(
-                            "# 태그만",
-                            color = if (on) Color.Black else Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
-                            modifier = Modifier.clip(RoundedCornerShape(16.dp))
-                                .background(if (on) Color(0xFFFFD54F) else Color(0x88000000))
-                                .toggleable(value = on, role = Role.Switch) { checked ->
-                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                    vm.updateSettings { it.copy(tagsOnly = checked) }
-                                }
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                        )
-                    }
-                    IconButton(onClick = { showSettings = true }) {
-                        Icon(Icons.Filled.Settings, contentDescription = "설정", tint = Color.White)
-                    }
+                IconButton(onClick = { showHistory = true }) {
+                    Icon(Icons.Outlined.History, contentDescription = "최근 기록", tint = OnCamera.ink)
+                }
+                IconButton(onClick = { showSettings = true }) {
+                    Icon(Icons.Outlined.Settings, contentDescription = "설정", tint = OnCamera.ink)
                 }
             }
 
@@ -553,21 +534,24 @@ private fun CameraContent(
             if (hasPermission && showExposure && range != null) {
                 Row(
                     Modifier.fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                        .background(Color(0x99000000), RoundedCornerShape(16.dp))
-                        .padding(horizontal = 12.dp, vertical = 2.dp),
+                        .padding(end = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("밝기", color = Color.White, fontSize = 12.sp)
+                    Text("밝기", color = Color.White, style = MaterialTheme.typography.bodySmall)
                     Spacer(Modifier.width(8.dp))
                     Slider(
                         value = exposureIndex.toFloat(),
                         onValueChange = { exposureIndex = it.roundToInt().coerceIn(range.lower, range.upper) },
                         valueRange = range.lower.toFloat()..range.upper.toFloat(),
+                        colors = SliderDefaults.colors(
+                            thumbColor = OnCamera.ink,
+                            activeTrackColor = OnCamera.ink,
+                            inactiveTrackColor = OnCamera.ink.copy(alpha = 0.3f),
+                        ),
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = { exposureIndex = 0 }) {
-                        Text("0", color = Color.White, fontSize = 12.sp)
+                    QuietButton(onClick = { exposureIndex = 0 }, color = OnCamera.ink) {
+                        Text("0", style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -578,12 +562,12 @@ private fun CameraContent(
         val liveCode = shownCode
         if (pending > 0) {
             Row(
-                Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 60.dp)
-                    .background(Color(0x99000000), RoundedCornerShape(16.dp))
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 72.dp)
+                    .background(OnCamera.shade, AppShape)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CircularProgressIndicator(Modifier.size(14.dp), color = Color.White, strokeWidth = 2.dp)
+                Progress(size = 16.dp, color = OnCamera.ink)
                 Spacer(Modifier.size(8.dp))
                 val pendingText = if (!batchMode && settings.output == OutputMode.PHOTO_SHARE) {
                     "사진 준비 중…"
@@ -592,52 +576,53 @@ private fun CameraContent(
                 } else {
                     "읽는 중… ${pending}장"
                 }
-                Text(pendingText, color = Color.White, fontSize = 12.sp)
+                Text(pendingText, color = Color.White, style = MaterialTheme.typography.bodySmall)
             }
         } else if (liveScanActive && liveCode != null && !showExposure) {
             // A QR code or barcode in view: one tap opens the link, joins the Wi-Fi or copies the text.
             Row(
-                Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 60.dp)
-                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(20.dp))
+                Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 72.dp)
+                    .clip(AppShape)
+                    .background(Color.White)
                     .clickable { openLiveCode(liveCode) }
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Filled.QrCode2, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(18.dp))
+                Icon(Icons.Outlined.QrCode2, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text(liveCode.label, color = MaterialTheme.colorScheme.onPrimary, fontSize = 13.sp, maxLines = 1)
+                Text(liveCode.label, color = Color.Black, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
             }
         } else if (liveScanActive && liveCount > 0 && !showExposure) {
             Text(
                 if (autoActive && autoStable > 0) "그대로 계세요… 자동으로 찍어요" else "글자 ${liveCount}줄 감지됨",
-                color = Color(0xFFB3E5FC),
-                fontSize = 12.sp,
-                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 60.dp)
-                    .background(Color(0x88000000), RoundedCornerShape(16.dp))
-                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                color = OnCamera.ink,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 72.dp)
+                    .background(OnCamera.shade, AppShape)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
             )
         }
 
         // Multi-page batch bar above shutter
         if (batchPages.isNotEmpty()) {
             Row(
-                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 164.dp)
-                    .background(Color(0xCC111111), RoundedCornerShape(24.dp))
-                    .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 180.dp)
+                    .background(OnCamera.shade, AppShape)
+                    .padding(start = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("${batchPages.size}장 모임", color = Color.White, fontSize = 13.sp)
+                Text("${batchPages.size}장 모임", color = Color.White, style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.width(8.dp))
-                Button(onClick = vm::finishBatch) { Text("합쳐서 보기") }
+                QuietButton(onClick = vm::finishBatch, color = OnCamera.ink) { Text("합쳐서 보기", fontWeight = FontWeight.Bold) }
                 IconButton(onClick = vm::clearBatch) {
-                    Icon(Icons.Filled.Close, contentDescription = "모은 페이지 지우기", tint = Color.White)
+                    Icon(Icons.Outlined.Close, contentDescription = "모은 페이지 지우기", tint = Color.White)
                 }
             }
         }
 
-        // Shutter flash
+        // A short dip to black says the shot was taken
         if (flash.value > 0f) {
-            Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = flash.value)))
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = flash.value)))
         }
 
         // Capture modes, swipe or tap to change (like a camera app's mode strip)
@@ -646,35 +631,62 @@ private fun CameraContent(
                 current = currentMode,
                 appLabel = settings.targetLabel,
                 onSelect = { selectMode(it) },
-                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 116.dp),
+                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 124.dp),
             )
         }
 
         // Shutter
         if (hasPermission) {
+            val source = remember { MutableInteractionSource() }
             Box(
                 Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 32.dp)
                     .size(76.dp)
-                    .border(4.dp, if (batchMode) MaterialTheme.colorScheme.primary else Color.White, CircleShape)
-                    .padding(6.dp)
-                    .background(if (busy) Color.Gray else Color.White, CircleShape)
-                    .clickable(enabled = !busy) { shoot.value() },
+                    .pressScale(source)
+                    .border(3.dp, Color.White, CircleShape)
+                    .padding(8.dp)
+                    .clip(CircleShape)
+                    .background(if (busy) Color.Gray else MaterialTheme.colorScheme.primary)
+                    .clickable(
+                        interactionSource = source,
+                        indication = ripple(),
+                        enabled = !busy,
+                        onClickLabel = "촬영",
+                        role = Role.Button,
+                    ) { shoot.value() },
             )
         }
-        // Gallery (left) and history (right) beside the shutter
+        // Gallery (left) and flash (right) beside the shutter
         Row(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding()
                 .padding(start = 32.dp, end = 32.dp, bottom = 44.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            IconButton(
+            SideButton(
+                icon = Icons.Outlined.PhotoLibrary,
+                description = "갤러리에서 불러오기",
                 onClick = { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                modifier = Modifier.background(Color(0x66000000), CircleShape),
-            ) { Icon(Icons.Filled.PhotoLibrary, contentDescription = "갤러리에서 불러오기", tint = Color.White) }
-            IconButton(
-                onClick = { showHistory = true },
-                modifier = Modifier.background(Color(0x66000000), CircleShape),
-            ) { Icon(Icons.Filled.History, contentDescription = "최근 기록", tint = Color.White) }
+            )
+            if (hasPermission) {
+                SideButton(
+                    icon = when (lightMode) {
+                        LightMode.OFF -> Icons.Outlined.FlashOff
+                        LightMode.FLASH -> Icons.Outlined.FlashOn
+                        LightMode.TORCH -> Icons.Outlined.FlashlightOn
+                    },
+                    description = when (lightMode) {
+                        LightMode.OFF -> "플래시 꺼짐"
+                        LightMode.FLASH -> "플래시 켜짐"
+                        LightMode.TORCH -> "손전등 켜짐"
+                    },
+                    onClick = {
+                        lightMode = when (lightMode) {
+                            LightMode.OFF -> LightMode.FLASH
+                            LightMode.FLASH -> LightMode.TORCH
+                            LightMode.TORCH -> LightMode.OFF
+                        }
+                    },
+                )
+            }
         }
 
         when (val s = state) {
@@ -690,15 +702,16 @@ private fun CameraContent(
                         modifier = Modifier.fillMaxSize().background(Color.Black),
                     )
                 }
-                ScanLine(Modifier.fillMaxSize())
                 Row(
                     Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 40.dp)
-                        .background(Color(0xAA000000), RoundedCornerShape(24.dp))
-                        .padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                        .background(OnCamera.shade, AppShape)
+                        .padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("글자 읽는 중…", color = Color.White, fontSize = 14.sp)
-                    TextButton(onClick = vm::cancel) { Text("취소", color = Color.White) }
+                    Progress(size = 16.dp, color = OnCamera.ink)
+                    Spacer(Modifier.width(12.dp))
+                    Text("글자 읽는 중…", color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                    QuietButton(onClick = vm::cancel, color = OnCamera.ink) { Text("취소", fontWeight = FontWeight.Bold) }
                 }
             }
             is OcrUiState.Done -> {
@@ -728,18 +741,23 @@ private fun CameraContent(
                 BackHandler(onBack = vm::reset)
                 Column(
                     Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-                        .navigationBarsPadding().padding(20.dp),
+                        .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
+                        .navigationBarsPadding().padding(Space.edge),
                 ) {
-                    Text("오류: ${s.message}", color = MaterialTheme.colorScheme.error)
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedButton(onClick = vm::reset, modifier = Modifier.fillMaxWidth()) { Text("다시 찍기") }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val ink = MaterialTheme.colorScheme.onSurface
+                        Icon(Icons.Outlined.ErrorOutline, contentDescription = null, tint = ink)
+                        Spacer(Modifier.width(12.dp))
+                        Text("오류: ${s.message}", color = ink, style = MaterialTheme.typography.bodyLarge)
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    PrimaryButton(onClick = vm::reset, modifier = Modifier.fillMaxWidth()) { Text("다시 찍기") }
                 }
             }
             OcrUiState.Idle -> Unit
         }
 
-        if (showHistory) {
+        AnimatedVisibility(showHistory, enter = EnterTransition.None, exit = fadeOut(appTween())) {
             HistoryScreen(
                 vm = vm,
                 items = historyItems,
@@ -750,7 +768,9 @@ private fun CameraContent(
                 onClose = { showHistory = false },
             )
         }
-        if (showSettings) SettingsScreen(settings, onChange = vm::updateSettings, onClose = { showSettings = false })
+        AnimatedVisibility(showSettings, enter = EnterTransition.None, exit = fadeOut(appTween())) {
+            SettingsScreen(settings, onChange = vm::updateSettings, onClose = { showSettings = false })
+        }
         if (!settings.onboarded) Onboarding(onDone = { vm.updateSettings { it.copy(onboarded = true) } })
     }
 }
@@ -905,8 +925,7 @@ private fun CameraPreviewLayer(
                     pts.drop(1).forEach { lineTo(offX + it.x * scale, offY + it.y * scale) }
                     close()
                 }
-                drawPath(path, Color(0x284FC3F7))
-                drawPath(path, Color(0x994FC3F7), style = Stroke(1.2.dp.toPx()))
+                drawPath(path, Color(0xB3FFFFFF), style = Stroke(1.dp.toPx()))
             }
         }
     }
@@ -928,22 +947,22 @@ private const val LIVE_SCAN_INTERVAL_PREVIEW_MS = 750L
 @Composable
 private fun Onboarding(onDone: () -> Unit) {
     Box(Modifier.fillMaxSize().background(Color(0xE6000000)).clickable(onClick = onDone)) {
-        Column(Modifier.align(Alignment.Center).padding(32.dp)) {
-            Text("스냅텍스트", color = Color.White, fontSize = 28.sp)
+        Column(Modifier.align(Alignment.Center).padding(32.dp).verticalScroll(rememberScrollState())) {
+            Text("스냅텍스트", color = Color.White, style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(20.dp))
             listOf(
                 "찍으면 바로 글자를 읽어요. 인터넷 없이 폰 안에서만 처리해요.",
                 "화면을 탭하면 초점, 두 손가락으로 확대, 볼륨키로도 찍을 수 있어요.",
-                "왼쪽 위 플래시 버튼은 꺼짐 → 플래시 → 손전등 순으로 바뀌고, 밝기도 조절할 수 있어요.",
-                "셔터 위 모드를 넘기면 결과 보기 · 바로 복사 · 앱으로 · 사진 공유 · 연속(여러 장 합치기)을 고를 수 있어요.",
-                "왼쪽 아래는 갤러리 불러오기, 오른쪽 아래는 고정·검색·재인식이 되는 최근 기록이에요.",
+                "촬영 버튼 오른쪽은 플래시(꺼짐 → 플래시 → 손전등), 왼쪽은 갤러리 불러오기예요.",
+                "촬영 버튼 위 모드를 넘기면 결과 보기 · 바로 복사 · 앱으로 · 사진 공유 · 연속(여러 장 합치기)을 고를 수 있어요.",
+                "오른쪽 위 시계는 고정·검색·재인식이 되는 최근 기록이고, 그 왼쪽 해 모양으로 밝기를 조절해요.",
                 "다른 앱에서 이미지를 공유 → 스냅텍스트로 보내도 바로 읽어줘요.",
                 "모르는 게 있으면 오른쪽 위 설정 → 도움말을 보세요.",
             ).forEach {
-                Text("•  $it", color = Color.White, modifier = Modifier.padding(vertical = 6.dp))
+                Text(it, color = OnCamera.ink, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 8.dp))
             }
             Spacer(Modifier.height(24.dp))
-            Button(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("시작하기") }
+            PrimaryButton(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("시작하기") }
         }
     }
 }
@@ -985,7 +1004,8 @@ private fun ModeTabs(
     val latestCurrent by rememberUpdatedState(current)
     Row(
         modifier
-            .fillMaxWidth()
+            .clip(AppShape)
+            .background(OnCamera.shade)
             .pointerInput(Unit) {
                 var drag = 0f
                 detectHorizontalDragGestures(
@@ -1001,7 +1021,7 @@ private fun ModeTabs(
                     drag += dx
                 }
             }
-            .padding(vertical = 4.dp),
+            .padding(4.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1010,43 +1030,25 @@ private fun ModeTabs(
             val label = if (mode == CaptureMode.APP && !appLabel.isNullOrBlank()) appLabel.take(6) else mode.label
             Text(
                 label,
-                color = if (selected) Color(0xFFFFD54F) else Color.White.copy(alpha = 0.8f),
-                fontSize = 13.sp,
+                color = if (selected) Color.Black else OnCamera.ink,
+                style = MaterialTheme.typography.bodyMedium,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                 maxLines = 1,
                 modifier = Modifier
-                    .background(if (selected) Color(0x99000000) else Color.Transparent, RoundedCornerShape(14.dp))
+                    .clip(AppShape)
+                    .background(if (selected) Color.White else Color.Transparent)
                     .clickable { onSelect(mode) }
-                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
             )
         }
     }
 }
 
-/** A soft band that sweeps up and down while text is being read. */
+/** A small button beside the shutter. */
 @Composable
-private fun ScanLine(modifier: Modifier) {
-    val transition = rememberInfiniteTransition(label = "scan")
-    val p by transition.animateFloat(
-        initialValue = 0.08f,
-        targetValue = 0.92f,
-        animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Reverse),
-        label = "scanPos",
-    )
-    val accent = MaterialTheme.colorScheme.primary
-    Canvas(modifier) {
-        val y = size.height * p
-        val band = 72.dp.toPx()
-        drawRect(
-            Brush.verticalGradient(
-                listOf(Color.Transparent, accent.copy(alpha = 0.35f), Color.Transparent),
-                startY = y - band,
-                endY = y + band,
-            ),
-            topLeft = androidx.compose.ui.geometry.Offset(0f, y - band),
-            size = androidx.compose.ui.geometry.Size(size.width, band * 2),
-        )
-        drawLine(accent, androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Offset(size.width, y), strokeWidth = 2.dp.toPx())
+private fun SideButton(icon: ImageVector, description: String, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.background(OnCamera.shade, AppShape)) {
+        Icon(icon, contentDescription = description, tint = OnCamera.ink)
     }
 }
 
