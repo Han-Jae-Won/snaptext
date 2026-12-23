@@ -15,6 +15,8 @@ data class HistoryItem(
     val photo: File,
     val textFile: File,
     val pinned: Boolean = false,
+    /** The text was read as handwriting. */
+    val handwriting: Boolean = false,
 ) {
     val text: String get() = runCatching { textFile.readText() }.getOrDefault("")
 }
@@ -34,12 +36,13 @@ class HistoryStore(context: Context) {
     fun save(photo: Bitmap, text: String): Long = newId().also { save(it, photo, text) }
 
     /** Writes the photo (scaled down to [MAX_PHOTO_SIDE]) and text under a reserved [id]. */
-    fun save(id: Long, photo: Bitmap, text: String) {
+    fun save(id: Long, photo: Bitmap, text: String, handwriting: Boolean = false) {
         val scaled = scaledForStorage(photo)
         try {
             synchronized(lock) {
                 File(dir, "$id.jpg").outputStream().use { scaled.compress(Bitmap.CompressFormat.JPEG, 85, it) }
                 File(dir, "$id.txt").writeText(text)
+                markHandwritingLocked(id, handwriting)
                 trimLocked()
             }
         } finally {
@@ -57,6 +60,22 @@ class HistoryStore(context: Context) {
     fun updateText(id: Long, text: String) = synchronized(lock) {
         val f = File(dir, "$id.txt")
         if (f.exists()) f.writeText(text)
+    }
+
+    /** A re-read replaces the text and how it was read. */
+    fun updateReading(id: Long, text: String, handwriting: Boolean) = synchronized(lock) {
+        val f = File(dir, "$id.txt")
+        if (f.exists()) {
+            f.writeText(text)
+            markHandwritingLocked(id, handwriting)
+        }
+    }
+
+    /** An empty file next to the photo marks a capture that was read as handwriting. */
+    private fun handwritingFile(id: Long) = File(dir, "$id.hand")
+
+    private fun markHandwritingLocked(id: Long, on: Boolean) {
+        if (on) handwritingFile(id).writeText("") else handwritingFile(id).delete()
     }
 
     private fun chatFile(id: Long) = File(dir, "$id.chat.json")
@@ -109,7 +128,7 @@ class HistoryStore(context: Context) {
         return dir.listFiles { f -> f.name.endsWith(".jpg") }.orEmpty()
             .mapNotNull { f ->
                 f.nameWithoutExtension.toLongOrNull()?.let { id ->
-                    HistoryItem(id, f, File(dir, "$id.txt"), pinned = id in pinned)
+                    HistoryItem(id, f, File(dir, "$id.txt"), pinned = id in pinned, handwriting = handwritingFile(id).exists())
                 }
             }
             .sortedWith(compareByDescending<HistoryItem> { it.pinned }.thenByDescending { it.id })
@@ -119,6 +138,7 @@ class HistoryStore(context: Context) {
         File(dir, "$id.jpg").delete()
         File(dir, "$id.txt").delete()
         chatFile(id).delete()
+        handwritingFile(id).delete()
         val pinned = readPinnedLocked()
         if (pinned.remove(id)) writePinnedLocked(pinned)
     }

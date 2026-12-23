@@ -57,6 +57,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -131,6 +133,7 @@ import android.net.Uri
 import com.snaptext.ocr.MlKitOcr
 import com.snaptext.ocr.OcrLanguage
 import com.snaptext.ocr.Pt
+import com.snaptext.ocr.ReadMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.launch
@@ -183,6 +186,7 @@ private fun CameraContent(
     val pending by vm.pending.collectAsStateWithLifecycle()
     val batchMode by vm.batchMode.collectAsStateWithLifecycle()
     val batchPages by vm.batchPages.collectAsStateWithLifecycle()
+    val handwritingModel by vm.handwritingModel.collectAsStateWithLifecycle()
     val pcGuide by vm.pcGuide.collectAsStateWithLifecycle()
 
     var lightMode by remember { mutableStateOf(LightMode.OFF) }
@@ -608,7 +612,7 @@ private fun CameraContent(
         // Multi-page batch bar above shutter
         if (batchPages.isNotEmpty()) {
             Row(
-                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 180.dp)
+                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 220.dp)
                     .background(OnCamera.shade, AppShape)
                     .padding(start = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -635,6 +639,17 @@ private fun CameraContent(
                 onSelect = { selectMode(it) },
                 modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 124.dp),
             )
+            // "사진 공유" reads no text.
+            if (currentMode != CaptureMode.PHOTO) {
+                ReadModeSwitch(
+                    current = settings.readMode,
+                    onSelect = { mode ->
+                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        vm.updateSettings { it.copy(readMode = mode) }
+                    },
+                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 176.dp),
+                )
+            }
         }
 
         // Shutter
@@ -712,7 +727,7 @@ private fun CameraContent(
                 ) {
                     Progress(size = 16.dp, color = OnCamera.ink)
                     Spacer(Modifier.width(12.dp))
-                    Text("글자 읽는 중…", color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                    Text(if (s.handwriting) "손글씨로 다시 읽는 중…" else "글자 읽는 중…", color = Color.White, style = MaterialTheme.typography.bodyMedium)
                     QuietButton(onClick = vm::cancel, color = OnCamera.ink) { Text("취소", fontWeight = FontWeight.Bold) }
                 }
             }
@@ -725,6 +740,11 @@ private fun CameraContent(
                     onRetake = vm::reset,
                     onReRecognize = vm::reRecognize,
                     onUseOriginal = vm::readOriginal,
+                    handwritingModel = handwritingModel,
+                    onDownloadHandwriting = vm::downloadHandwriting,
+                    onCancelHandwritingDownload = vm::cancelHandwritingDownload,
+                    handwritingOfferClosed = settings.handwritingOfferClosed,
+                    onCloseHandwritingOffer = { vm.updateSettings { it.copy(handwritingOfferClosed = true) } },
                     onTextUsed = { vm.updateHistoryText(s.historyId, it) },
                     onAwaitHistorySave = { vm.awaitHistorySave(s.historyId) },
                     onSendToPc = vm::sendToPc,
@@ -772,7 +792,15 @@ private fun CameraContent(
             )
         }
         AnimatedVisibility(showSettings, enter = EnterTransition.None, exit = fadeOut(appTween())) {
-            SettingsScreen(settings, onChange = vm::updateSettings, onClose = { showSettings = false })
+            SettingsScreen(
+                settings,
+                onChange = vm::updateSettings,
+                handwritingModel = handwritingModel,
+                onDownloadHandwriting = vm::downloadHandwriting,
+                onCancelHandwritingDownload = vm::cancelHandwritingDownload,
+                onDeleteHandwriting = vm::deleteHandwriting,
+                onClose = { showSettings = false },
+            )
         }
         if (!settings.onboarded) Onboarding(onDone = { vm.updateSettings { it.copy(onboarded = true) } })
     }
@@ -1045,6 +1073,27 @@ private fun ModeTabs(
                     .background(if (selected) Color.White else Color.Transparent)
                     .clickable { onSelect(mode) }
                     .padding(horizontal = 8.dp, vertical = 8.dp),
+            )
+        }
+    }
+}
+
+/** What kind of writing is in front of the camera: 자동, 인쇄 or 손글씨. */
+@Composable
+private fun ReadModeSwitch(current: ReadMode, onSelect: (ReadMode) -> Unit, modifier: Modifier = Modifier) {
+    Row(modifier.clip(AppShape).background(OnCamera.shade).padding(horizontal = 4.dp).selectableGroup()) {
+        ReadMode.entries.forEach { mode ->
+            val selected = mode == current
+            Text(
+                mode.label,
+                color = if (selected) OnCamera.ink else OnCamera.inkSoft,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(AppShape)
+                    .selectable(selected = selected, role = Role.RadioButton) { onSelect(mode) }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
             )
         }
     }
