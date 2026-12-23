@@ -867,7 +867,7 @@ private fun SaveDialog(
                         )
                         Column {
                             Text(if (option == null) "텍스트 파일" else "PDF · ${option.label}")
-                            Text(option?.description ?: "글자만 담긴 가벼운 파일. 메모장에서도 열려요", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(option?.description ?: "글자만 담긴 가벼운 파일로 저장", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
