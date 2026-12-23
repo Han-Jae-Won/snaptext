@@ -6,13 +6,13 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,46 +21,40 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.Calculate
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Crop
-import androidx.compose.material.icons.filled.CropFree
-import androidx.compose.material.icons.filled.Sell
-import androidx.compose.material.icons.filled.Tag
-import androidx.compose.material.icons.filled.GTranslate
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.filled.TableChart
-import androidx.compose.material.icons.filled.PictureAsPdf
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.SelectAll
-import androidx.compose.material.icons.filled.Translate
-import androidx.compose.material.icons.filled.WrapText
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import androidx.compose.material.icons.outlined.Calculate
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.CloseFullscreen
+import androidx.compose.material.icons.outlined.Crop
+import androidx.compose.material.icons.outlined.CropFree
+import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.OpenInFull
+import androidx.compose.material.icons.outlined.Sell
+import androidx.compose.material.icons.outlined.Tag
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.TableChart
+import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.SelectAll
+import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material.icons.outlined.WrapText
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -69,6 +63,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -82,8 +77,23 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.snaptext.ui.theme.AppShape
+import com.snaptext.ui.theme.ButtonLabel
+import com.snaptext.ui.theme.ChoiceChip
+import com.snaptext.ui.theme.OnCamera
+import com.snaptext.ui.theme.PrimaryButton
+import com.snaptext.ui.theme.Progress
+import com.snaptext.ui.theme.QuietButton
+import com.snaptext.ui.theme.QuietMenu
+import com.snaptext.ui.theme.ReadingText
+import com.snaptext.ui.theme.ScreenSurface
+import com.snaptext.ui.theme.ScreenTitle
+import com.snaptext.ui.theme.SecondaryButton
+import com.snaptext.ui.theme.Space
+import com.snaptext.ui.theme.appTween
+import com.snaptext.ui.theme.fieldColors
+import com.snaptext.ui.theme.quietRadioColors
 import com.snaptext.HashTags
 import com.snaptext.HistoryStore
 import com.snaptext.PdfContentMode
@@ -132,12 +142,15 @@ fun ResultScreen(
     var crop by remember(r) { mutableStateOf<Rect?>(null) }
     var cropHandle by remember { mutableStateOf(CropHandle.NONE) }
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
+    var photoLarge by remember { mutableStateOf(false) }
     var showPdfDialog by remember { mutableStateOf(false) }
     var showSummaryDialog by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     var showTranslate by remember { mutableStateOf(false) }
     var showAmounts by remember { mutableStateOf(false) }
     var showNouns by remember { mutableStateOf(false) }
+    var chatOpen by remember { mutableStateOf(false) }
+    val chat = rememberChatSession(s.historyId)
     val speaker = rememberSpeaker()
     val image = remember(s.photo) { s.photo.asImageBitmap() }
     val accent = MaterialTheme.colorScheme.primary
@@ -214,9 +227,14 @@ fun ResultScreen(
         Rect(c.minOf { it.x }, c.minOf { it.y }, c.maxOf { it.x }, c.maxOf { it.y }).inflate(6f).contains(p)
     }
 
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).statusBarsPadding().navigationBarsPadding()) {
+    // The photo stays small so the text has the room; it grows while a part of it is being picked.
+    val photoWeight by animateFloatAsState(if (photoLarge || crop != null) 1.1f else 0.5f, appTween(), label = "photo")
+    ScreenSurface(Modifier.imePadding().then(if (chatOpen) Modifier.aboveChat() else Modifier)) {
         Box(
-            Modifier.fillMaxWidth().weight(1f).background(Color.Black)
+            Modifier.fillMaxWidth().weight(photoWeight)
+                .padding(start = Space.edge, end = Space.edge, top = 8.dp)
+                .clip(AppShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
                 .onSizeChanged { viewSize = it }
                 .pointerInput(r, viewSize) {
                     detectTapGestures { p ->
@@ -300,80 +318,105 @@ fun ResultScreen(
                     drawLine(Color.White, Offset(br.x, midY - bar), Offset(br.x, midY + bar), thick)
                 }
             }
+            if (crop == null) {
+                IconButton(
+                    onClick = { photoLarge = !photoLarge },
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp).size(40.dp).background(OnCamera.shade, AppShape),
+                ) {
+                    Icon(
+                        if (photoLarge) Icons.Outlined.CloseFullscreen else Icons.Outlined.OpenInFull,
+                        contentDescription = if (photoLarge) "사진 작게" else "사진 크게",
+                        tint = OnCamera.ink,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
             if (s.reRecognizing) {
-                Box(Modifier.fillMaxSize().background(Color(0x66000000)), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = Color.White)
+                Box(Modifier.fillMaxSize().background(OnCamera.shade), contentAlignment = Alignment.Center) {
+                    Progress(size = 32.dp, color = OnCamera.ink)
                 }
             }
         }
 
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+        Column(Modifier.fillMaxWidth().weight(1f).padding(horizontal = Space.edge, vertical = 8.dp)) {
+            // While chatting, the space above the panel is for the photo and the text only.
+            if (chatOpen) {
+                ChatSourceText(text)
+                return@Column
+            }
             if (r.blurry) {
                 Row(
                     Modifier.fillMaxWidth().padding(bottom = 4.dp)
-                        .background(MaterialTheme.colorScheme.errorContainer, androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.errorContainer, AppShape)
                         .padding(start = 12.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    Icon(
+                        Icons.Outlined.ErrorOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
                     Text(
                         "사진이 흔들렸어요. 다시 찍으면 더 정확해요.",
                         color = MaterialTheme.colorScheme.onErrorContainer,
-                        fontSize = 13.sp,
+                        style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = onRetake) { Text("다시 찍기") }
+                    QuietButton(onClick = onRetake) { Text("다시 찍기") }
                 }
             }
             // Only the paragraph toggle (or "# 태그만" while it is on) stays visible; everything else lives in the "⋯" menu.
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (pieces.isNotEmpty() && tagsOnly) {
-                    FilterChip(
+                    ChoiceChip(
                         selected = true,
                         onClick = { showTags(false) },
                         label = { Text("# 태그만") },
-                        trailingIcon = { Icon(Icons.Filled.Close, contentDescription = "전체 글 보기", modifier = Modifier.size(16.dp)) },
+                        trailingIcon = { Icon(Icons.Outlined.Close, contentDescription = "전체 글 보기", modifier = Modifier.size(16.dp)) },
                     )
                 } else if (pieces.isNotEmpty()) {
-                    FilterChip(
+                    ChoiceChip(
                         selected = mergeParagraphs,
                         onClick = { recompute(selected, !mergeParagraphs) },
                         label = { Text(if (mergeParagraphs) "문단 합치기" else "원문 줄바꿈") },
-                        leadingIcon = { Icon(Icons.Filled.WrapText, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        leadingIcon = { Icon(Icons.Outlined.WrapText, contentDescription = null, modifier = Modifier.size(16.dp)) },
                     )
                 }
                 if (pieces.isNotEmpty()) {
-                    Spacer(Modifier.width(6.dp))
-                    FilterChip(
+                    Spacer(Modifier.width(8.dp))
+                    ChoiceChip(
                         selected = crop != null,
                         onClick = { if (crop == null) startCrop() else stopCrop() },
                         label = { Text("부분 선택") },
-                        leadingIcon = { Icon(Icons.Filled.Crop, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        leadingIcon = { Icon(Icons.Outlined.Crop, contentDescription = null, modifier = Modifier.size(16.dp)) },
                     )
                 }
                 Spacer(Modifier.weight(1f))
                 Box {
                     IconButton(onClick = { showMenu = true }) {
-                        Icon(Icons.Filled.MoreHoriz, contentDescription = "더 보기")
+                        Icon(Icons.Outlined.MoreHoriz, contentDescription = "더 보기")
                     }
-                    DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                    QuietMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                         DropdownMenuItem(
                             text = { Text(nextLangLabel) },
                             enabled = !s.reRecognizing,
-                            leadingIcon = { Icon(Icons.Filled.Translate, contentDescription = null) },
+                            leadingIcon = { Icon(Icons.Outlined.Language, contentDescription = null) },
                             onClick = { showMenu = false; onReRecognize(nextLang, tagsOnly) },
                         )
                         if (s.original != null) {
                             DropdownMenuItem(
                                 text = { Text("자르기 전 사진으로 읽기") },
                                 enabled = !s.reRecognizing,
-                                leadingIcon = { Icon(Icons.Filled.CropFree, contentDescription = null) },
+                                leadingIcon = { Icon(Icons.Outlined.CropFree, contentDescription = null) },
                                 onClick = { showMenu = false; onUseOriginal() },
                             )
                         }
                         if (pieces.isNotEmpty()) {
                             DropdownMenuItem(
                                 text = { Text(if (allSelected) "선택 해제" else "전체 선택") },
-                                leadingIcon = { Icon(Icons.Filled.SelectAll, contentDescription = null) },
+                                leadingIcon = { Icon(Icons.Outlined.SelectAll, contentDescription = null) },
                                 onClick = {
                                     showMenu = false
                                     crop = null
@@ -384,7 +427,7 @@ fun ResultScreen(
                         if (pieces.isNotEmpty() && canReset) {
                             DropdownMenuItem(
                                 text = { Text("되돌리기") },
-                                leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null) },
+                                leadingIcon = { Icon(Icons.Outlined.Refresh, contentDescription = null) },
                                 onClick = {
                                     showMenu = false
                                     crop = null
@@ -398,7 +441,7 @@ fun ResultScreen(
                         if (selected.isNotEmpty()) {
                             DropdownMenuItem(
                                 text = { Text("표로 복사 (엑셀용)") },
-                                leadingIcon = { Icon(Icons.Filled.TableChart, contentDescription = null) },
+                                leadingIcon = { Icon(Icons.Outlined.TableChart, contentDescription = null) },
                                 onClick = {
                                     showMenu = false
                                     val table = joinLinesAsTable(
@@ -411,7 +454,7 @@ fun ResultScreen(
                         if (pieces.isNotEmpty()) {
                             DropdownMenuItem(
                                 text = { Text(if (tagsOnly) "전체 글 보기" else "# 태그만 뽑기") },
-                                leadingIcon = { Icon(Icons.Filled.Tag, contentDescription = null) },
+                                leadingIcon = { Icon(Icons.Outlined.Tag, contentDescription = null) },
                                 enabled = !s.reRecognizing,
                                 onClick = { showMenu = false; showTags(!tagsOnly) },
                             )
@@ -419,34 +462,34 @@ fun ResultScreen(
                         if (text.isNotBlank()) {
                             DropdownMenuItem(
                                 text = { Text("번역") },
-                                leadingIcon = { Icon(Icons.Filled.GTranslate, contentDescription = null) },
+                                leadingIcon = { Icon(Icons.Outlined.Translate, contentDescription = null) },
                                 onClick = { showMenu = false; showTranslate = true },
                             )
                             DropdownMenuItem(
                                 text = { Text(if (speaker.speaking) "읽기 멈춤" else "소리로 읽기") },
                                 leadingIcon = {
-                                    Icon(if (speaker.speaking) Icons.Filled.Stop else Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null)
+                                    Icon(if (speaker.speaking) Icons.Outlined.Stop else Icons.AutoMirrored.Outlined.VolumeUp, contentDescription = null)
                                 },
                                 onClick = { showMenu = false; speaker.toggle(text) },
                             )
                             DropdownMenuItem(
                                 text = { Text("명사만 뽑기") },
-                                leadingIcon = { Icon(Icons.Filled.Sell, contentDescription = null) },
+                                leadingIcon = { Icon(Icons.Outlined.Sell, contentDescription = null) },
                                 onClick = { showMenu = false; showNouns = true },
                             )
                             DropdownMenuItem(
                                 text = { Text("금액 계산") },
-                                leadingIcon = { Icon(Icons.Filled.Calculate, contentDescription = null) },
+                                leadingIcon = { Icon(Icons.Outlined.Calculate, contentDescription = null) },
                                 onClick = { showMenu = false; showAmounts = true },
                             )
                             DropdownMenuItem(
                                 text = { Text("AI 요약") },
-                                leadingIcon = { Icon(Icons.Filled.AutoAwesome, contentDescription = null) },
+                                leadingIcon = { Icon(Icons.Outlined.AutoAwesome, contentDescription = null) },
                                 onClick = { showMenu = false; textUsed(text); showSummaryDialog = true },
                             )
                             DropdownMenuItem(
                                 text = { Text("PDF로 저장") },
-                                leadingIcon = { Icon(Icons.Filled.PictureAsPdf, contentDescription = null) },
+                                leadingIcon = { Icon(Icons.Outlined.PictureAsPdf, contentDescription = null) },
                                 onClick = { showMenu = false; textUsed(text); showPdfDialog = true },
                             )
                         }
@@ -455,44 +498,63 @@ fun ResultScreen(
             }
 
             if (pieces.isEmpty()) {
-                Text("인식된 텍스트가 없습니다. 조금 더 가까이, 밝은 곳에서 찍어보세요.", modifier = Modifier.padding(vertical = 12.dp))
+                Text(
+                    "읽은 글자가 없어요. 조금 더 가까이, 밝은 곳에서 찍어 보세요.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.weight(1f).padding(vertical = 12.dp),
+                )
             } else {
                 OutlinedTextField(
+                    colors = fieldColors(),
                     value = text,
                     onValueChange = { text = it },
-                    modifier = Modifier.fillMaxWidth().height(150.dp),
-                    textStyle = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    textStyle = ReadingText,
                     placeholder = if (tagsOnly) {
                         { Text("# 태그를 찾지 못했어요. 위의 \"# 태그만\"을 누르면 전체 글이 나와요.") }
                     } else null,
                 )
                 SmartActionChips(text)
             }
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(8.dp))
             // With "보낸 뒤 카메라로 돌아가기", each send closes the result so the next shot is one tap away.
             fun sent() { if (returnAfterSend) onRetake() }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedButton(onClick = { retake() }, modifier = Modifier.weight(1f), contentPadding = TightButtonPadding) { Text("다시") }
-                Button(
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PrimaryButton(
                     onClick = { textUsed(text); ShareHelper.copyToClipboard(context, text); sent() },
                     enabled = text.isNotBlank(),
                     modifier = Modifier.weight(1f),
-                    contentPadding = TightButtonPadding,
-                ) { Text("복사") }
-                Button(
+                ) { ButtonLabel("복사") }
+                SecondaryButton(
                     onClick = { textUsed(text); ShareHelper.openShareSheet(context, text); sent() },
                     enabled = text.isNotBlank(),
                     modifier = Modifier.weight(1f),
-                    contentPadding = TightButtonPadding,
-                ) { Text("공유") }
-                Button(
+                ) { ButtonLabel("공유") }
+                IconButton(onClick = { chatOpen = true }, enabled = text.isNotBlank()) {
+                    Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = "챗봇에게 물어보기")
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                QuietButton(onClick = { retake() }, modifier = Modifier.weight(1f)) { Text("다시 찍기") }
+                QuietButton(
                     onClick = { textUsed(text); onSendToPc(text); sent() },
                     enabled = text.isNotBlank(),
                     modifier = Modifier.weight(1f),
-                    contentPadding = TightButtonPadding,
                 ) { Text("PC로") }
             }
         }
+    }
+
+    if (chatOpen) {
+        ChatPanel(
+            session = chat,
+            text = text,
+            layoutTable = {
+                joinLinesAsTable(pieces.filterIndexed { i, _ -> i in selected }.map { it.box to it.text })
+            },
+            onApply = { text = it },
+            onClose = { chatOpen = false },
+        )
     }
 
     if (showPdfDialog) {
@@ -543,52 +605,46 @@ fun BatchResultScreen(
     var showPdfDialog by remember { mutableStateOf(false) }
     var showSummaryDialog by remember { mutableStateOf(false) }
 
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).statusBarsPadding().navigationBarsPadding()) {
-        Row(
-            Modifier.fillMaxWidth().padding(end = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로") }
-            Text("연속 촬영 결과 (${s.pageCount}장)", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            TextButton(
+    ScreenSurface(Modifier.imePadding()) {
+        ScreenTitle("연속 촬영 결과 (${s.pageCount}장)", onBack = onClose) {
+            QuietButton(
                 onClick = { showSummaryDialog = true },
                 enabled = text.isNotBlank(),
             ) {
-                Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))
                 Text("AI 요약")
             }
         }
-        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Column(Modifier.fillMaxSize().padding(horizontal = Space.edge, vertical = 8.dp)) {
             OutlinedTextField(
+                colors = fieldColors(),
                 value = text,
                 onValueChange = { text = it },
                 modifier = Modifier.fillMaxWidth().weight(1f),
-                textStyle = MaterialTheme.typography.bodyMedium,
+                textStyle = ReadingText,
             )
             SmartActionChips(text)
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = { showPdfDialog = true },
-                    enabled = text.isNotBlank() || s.pages.any { it.photoFile?.exists() == true },
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Filled.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("PDF")
-                }
-                Button(
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PrimaryButton(
                     onClick = { ShareHelper.copyToClipboard(context, text) },
                     enabled = text.isNotBlank(),
                     modifier = Modifier.weight(1f),
-                ) { Text("복사") }
-                Button(
+                ) { ButtonLabel("복사") }
+                SecondaryButton(
                     onClick = { ShareHelper.openShareSheet(context, text) },
                     enabled = text.isNotBlank(),
                     modifier = Modifier.weight(1f),
-                ) { Text("공유") }
-                Button(
+                ) { ButtonLabel("공유") }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                QuietButton(
+                    onClick = { showPdfDialog = true },
+                    enabled = text.isNotBlank() || s.pages.any { it.photoFile?.exists() == true },
+                    modifier = Modifier.weight(1f),
+                ) { Text("PDF로 저장") }
+                QuietButton(
                     onClick = { onSendToPc(text) },
                     enabled = text.isNotBlank(),
                     modifier = Modifier.weight(1f),
@@ -681,6 +737,7 @@ private fun PdfExportDialog(
         text = {
             Column {
                 OutlinedTextField(
+                    colors = fieldColors(),
                     value = fileName,
                     onValueChange = { fileName = it },
                     label = { Text("파일 이름") },
@@ -699,29 +756,30 @@ private fun PdfExportDialog(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         RadioButton(
+                            colors = quietRadioColors(),
                             selected = mode == option,
                             onClick = { if (!exporting) mode = option },
                         )
                         Column {
                             Text(option.label)
-                            Text(option.description, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(option.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
                 if (exporting) {
                     Spacer(Modifier.height(8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Progress()
                         Spacer(Modifier.width(8.dp))
-                        Text("PDF 만드는 중…", fontSize = 13.sp)
+                        Text("PDF 만드는 중…", style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }
         },
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { doShare() }, enabled = !exporting) { Text("공유") }
-                Button(
+                SecondaryButton(onClick = { doShare() }, enabled = !exporting) { Text("공유") }
+                PrimaryButton(
                     onClick = {
                         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
                             ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
@@ -736,7 +794,7 @@ private fun PdfExportDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !exporting) { Text("취소") }
+            QuietButton(onClick = onDismiss, enabled = !exporting) { Text("취소") }
         },
     )
 }
@@ -785,5 +843,3 @@ private fun dragCrop(c: Rect, h: CropHandle, dx: Float, dy: Float, w: Float, hgt
 
 /** Like coerceIn, but never throws when the range is empty (a frame smaller than the minimum). */
 private fun clamp(v: Float, lo: Float, hi: Float): Float = if (hi < lo) v else v.coerceIn(lo, hi)
-
-private val TightButtonPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 8.dp)
