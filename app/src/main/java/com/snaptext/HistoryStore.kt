@@ -59,6 +59,18 @@ class HistoryStore(context: Context) {
         if (f.exists()) f.writeText(text)
     }
 
+    private fun chatFile(id: Long) = File(dir, "$id.chat.json")
+
+    /** The chat about a capture, as saved by [saveChat]; deleted together with the capture. */
+    fun loadChat(id: Long): String? = synchronized(lock) {
+        chatFile(id).takeIf { it.exists() }?.let { f -> runCatching { f.readText() }.getOrNull() }
+    }
+
+    /** Null removes the chat. */
+    fun saveChat(id: Long, json: String?) = synchronized(lock) {
+        if (json == null) chatFile(id).delete() else chatFile(id).writeText(json)
+    }
+
     fun list(): List<HistoryItem> = synchronized(lock) { listLocked() }
 
     fun delete(id: Long) = synchronized(lock) { deleteLocked(id) }
@@ -106,6 +118,7 @@ class HistoryStore(context: Context) {
     private fun deleteLocked(id: Long) {
         File(dir, "$id.jpg").delete()
         File(dir, "$id.txt").delete()
+        chatFile(id).delete()
         val pinned = readPinnedLocked()
         if (pinned.remove(id)) writePinnedLocked(pinned)
     }

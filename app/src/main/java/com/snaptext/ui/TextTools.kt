@@ -154,6 +154,42 @@ private val targets = listOf(
     Lang(TranslateLanguage.CHINESE, "中文"),
 )
 
+/** The language of [text] as an ML Kit code; Korean or English when it can't be told. */
+internal suspend fun detectLanguage(text: String): String {
+    val client = LanguageIdentification.getClient()
+    val tag = try {
+        client.identifyLanguage(text.take(1000)).await()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        "und"
+    } finally {
+        client.close()
+    }
+    return TranslateLanguage.fromLanguageTag(tag)
+        ?: if (text.any { it in '가'..'힣' }) TranslateLanguage.KOREAN else TranslateLanguage.ENGLISH
+}
+
+internal fun defaultTarget(source: String) =
+    if (source == TranslateLanguage.KOREAN) TranslateLanguage.ENGLISH else TranslateLanguage.KOREAN
+
+internal fun languageLabel(code: String) = targets.firstOrNull { it.code == code }?.label ?: code
+
+/** Translates line by line on the phone, so the line breaks of the original stay where they were. */
+internal suspend fun translateLines(text: String, from: String, to: String, onStatus: (String) -> Unit): String {
+    val translator = Translation.getClient(
+        TranslatorOptions.Builder().setSourceLanguage(from).setTargetLanguage(to).build(),
+    )
+    try {
+        onStatus("번역 데이터 준비 중… (처음 한 번만 약 30MB를 받아요)")
+        translator.downloadModelIfNeeded(DownloadConditions.Builder().build()).await()
+        onStatus("번역 중…")
+        return text.lines().map { line -> if (line.isBlank()) line else translator.translate(line).await() }.joinToString("\n")
+    } finally {
+        translator.close()
+    }
+}
+
 /** Offline translation with ML Kit: the language pack (~30MB) downloads once, then works without internet. */
 @Composable
 fun TranslateDialog(sourceText: String, onApply: (String) -> Unit, onDismiss: () -> Unit) {
@@ -165,12 +201,9 @@ fun TranslateDialog(sourceText: String, onApply: (String) -> Unit, onDismiss: ()
     var busy by remember { mutableStateOf(true) }
 
     LaunchedEffect(Unit) {
-        val client = LanguageIdentification.getClient()
-        val tag = runCatching { client.identifyLanguage(sourceText.take(1000)).await() }.getOrDefault("und")
-        client.close()
-        val code = TranslateLanguage.fromLanguageTag(tag) ?: if (sourceText.any { it in '가'..'힣' }) TranslateLanguage.KOREAN else TranslateLanguage.ENGLISH
+        val code = detectLanguage(sourceText)
         source = code
-        target = if (code == TranslateLanguage.KOREAN) TranslateLanguage.ENGLISH else TranslateLanguage.KOREAN
+        target = defaultTarget(code)
     }
 
     LaunchedEffect(source, target) {
@@ -183,24 +216,13 @@ fun TranslateDialog(sourceText: String, onApply: (String) -> Unit, onDismiss: ()
             return@LaunchedEffect
         }
         busy = true
-        val translator = Translation.getClient(
-            TranslatorOptions.Builder().setSourceLanguage(from).setTargetLanguage(to).build(),
-        )
         try {
-            status = "번역 데이터 준비 중… (처음 한 번만 약 30MB를 받아요)"
-            translator.downloadModelIfNeeded(DownloadConditions.Builder().build()).await()
-            status = "번역 중…"
-            // Line by line, so the line breaks of the original stay where they were.
-            val lines = sourceText.lines().map { line ->
-                if (line.isBlank()) line else translator.translate(line).await()
-            }
-            result = lines.joinToString("\n")
+            result = translateLines(sourceText, from, to) { status = it }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
             status = "번역하지 못했어요. 처음에는 인터넷 연결이 필요해요."
         } finally {
-            translator.close()
             busy = false
         }
     }

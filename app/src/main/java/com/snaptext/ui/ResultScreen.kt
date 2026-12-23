@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Sell
@@ -114,6 +115,7 @@ fun ResultScreen(
     onAwaitHistorySave: suspend () -> Unit = {},
     onSendToPc: (String) -> Unit = {},
     returnAfterSend: Boolean = false,
+    serverChat: Boolean = true,
 ) {
     val context = LocalContext.current
     val r = s.result
@@ -135,6 +137,8 @@ fun ResultScreen(
     var showTranslate by remember { mutableStateOf(false) }
     var showAmounts by remember { mutableStateOf(false) }
     var showNouns by remember { mutableStateOf(false) }
+    var chatOpen by remember { mutableStateOf(false) }
+    val chat = rememberChatSession(s.historyId)
     val speaker = rememberSpeaker()
     val image = remember(s.photo) { s.photo.asImageBitmap() }
     val accent = MaterialTheme.colorScheme.primary
@@ -211,7 +215,10 @@ fun ResultScreen(
         Rect(c.minOf { it.x }, c.minOf { it.y }, c.maxOf { it.x }, c.maxOf { it.y }).inflate(6f).contains(p)
     }
 
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).statusBarsPadding().navigationBarsPadding()) {
+    Column(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).statusBarsPadding().navigationBarsPadding()
+            .then(if (chatOpen) Modifier.aboveChat() else Modifier),
+    ) {
         Box(
             Modifier.fillMaxWidth().weight(1f).background(Color.Black)
                 .onSizeChanged { viewSize = it }
@@ -305,6 +312,11 @@ fun ResultScreen(
         }
 
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+            // While chatting, the space above the panel is for the photo and the text only.
+            if (chatOpen) {
+                ChatSourceText(text)
+                return@Column
+            }
             if (r.blurry) {
                 Row(
                     Modifier.fillMaxWidth().padding(bottom = 4.dp)
@@ -480,8 +492,24 @@ fun ResultScreen(
                     modifier = Modifier.weight(1f),
                     contentPadding = TightButtonPadding,
                 ) { Text("PC로") }
+                IconButton(onClick = { chatOpen = true }, enabled = text.isNotBlank()) {
+                    Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = "챗봇에게 물어보기")
+                }
             }
         }
+    }
+
+    if (chatOpen) {
+        ChatPanel(
+            session = chat,
+            text = text,
+            layoutTable = {
+                joinLinesAsTable(pieces.filterIndexed { i, _ -> i in selected }.map { it.box to it.text })
+            },
+            server = ServerAi(apiKey = geminiApiKey, allowed = serverChat),
+            onApply = { text = it },
+            onClose = { chatOpen = false },
+        )
     }
 
     if (showPdfDialog) {

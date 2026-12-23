@@ -15,7 +15,7 @@ data class Amount(val value: Long, val line: String, val kind: AmountKind)
 /** Finds money amounts in OCR text, one per line (the last one, which is the line total on receipts). */
 object Amounts {
     // 4,500 / -1,000 / 4500원 / 12,000 원
-    private val amountRegex = Regex("""(?<![\d,.])(-\s?)?(\d{1,3}(?:,\d{3})+|\d{3,}(?=\s*원))(?![\d,])""")
+    internal val amountRegex = Regex("""(?<![\d,.])(-\s?)?(\d{1,3}(?:,\d{3})+|\d{3,}(?=\s*원))(?![\d,])""")
     private val totalRegex = Regex("""(?i)(합\s*계|총\s*액|총\s*금\s*액|결\s*제\s*금\s*액|받을\s*금액|청구\s*금액|판매\s*총액|grand\s*total|^\s*total)""")
     private val summaryRegex = Regex(
         """(?i)(소계|과세|면세|부가세|부가가치세|공급가|할인|봉사료|거스름|잔돈|현금|카드|승인|받은|포인트|적립|subtotal|tax|vat|change|cash|card|discount|tip)""",

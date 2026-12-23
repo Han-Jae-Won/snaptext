@@ -713,6 +713,7 @@ private fun CameraContent(
                     onAwaitHistorySave = { vm.awaitHistorySave(s.historyId) },
                     onSendToPc = vm::sendToPc,
                     returnAfterSend = settings.returnAfterSend,
+                    serverChat = settings.serverChat,
                 )
             }
             is OcrUiState.BatchDone -> {

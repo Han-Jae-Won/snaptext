@@ -194,6 +194,13 @@ fun SettingsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> Uni
             }
         }
 
+        ToggleRow(
+            title = "챗봇에서 서버 AI 쓰기",
+            subtitle = "폰에서 못 하는 질문만, 보내기 전에 매번 물어봐요. 끄면 폰 안의 기능만 써요",
+            checked = settings.serverChat,
+            onCheckedChange = { checked -> onChange { it.copy(serverChat = checked) } },
+        )
+
         Section("화면 테마")
         ThemeMode.entries.forEach { t ->
             Choice(t.label, null, settings.theme == t) { onChange { it.copy(theme = t) } }
