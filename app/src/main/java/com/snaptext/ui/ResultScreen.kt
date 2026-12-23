@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Calculate
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloseFullscreen
 import androidx.compose.material.icons.outlined.Crop
@@ -145,6 +146,8 @@ fun ResultScreen(
     var showTranslate by remember { mutableStateOf(false) }
     var showAmounts by remember { mutableStateOf(false) }
     var showNouns by remember { mutableStateOf(false) }
+    var chatOpen by remember { mutableStateOf(false) }
+    val chat = rememberChatSession(s.historyId)
     val speaker = rememberSpeaker()
     val image = remember(s.photo) { s.photo.asImageBitmap() }
     val accent = MaterialTheme.colorScheme.primary
@@ -223,7 +226,7 @@ fun ResultScreen(
 
     // The photo stays small so the text has the room; it grows while a part of it is being picked.
     val photoWeight by animateFloatAsState(if (photoLarge || crop != null) 1.1f else 0.5f, appTween(), label = "photo")
-    ScreenSurface(Modifier.imePadding()) {
+    ScreenSurface(Modifier.imePadding().then(if (chatOpen) Modifier.aboveChat() else Modifier)) {
         Box(
             Modifier.fillMaxWidth().weight(photoWeight)
                 .padding(start = Space.edge, end = Space.edge, top = 8.dp)
@@ -333,6 +336,11 @@ fun ResultScreen(
         }
 
         Column(Modifier.fillMaxWidth().weight(1f).padding(horizontal = Space.edge, vertical = 8.dp)) {
+            // While chatting, the space above the panel is for the photo and the text only.
+            if (chatOpen) {
+                ChatSourceText(text)
+                return@Column
+            }
             if (r.blurry) {
                 Row(
                     Modifier.fillMaxWidth().padding(bottom = 4.dp)
@@ -511,6 +519,9 @@ fun ResultScreen(
                     enabled = text.isNotBlank(),
                     modifier = Modifier.weight(1f),
                 ) { ButtonLabel("공유") }
+                IconButton(onClick = { chatOpen = true }, enabled = text.isNotBlank()) {
+                    Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = "챗봇에게 물어보기")
+                }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 QuietButton(onClick = { retake() }, modifier = Modifier.weight(1f)) { Text("다시 찍기") }
@@ -521,6 +532,18 @@ fun ResultScreen(
                 ) { Text("PC로") }
             }
         }
+    }
+
+    if (chatOpen) {
+        ChatPanel(
+            session = chat,
+            text = text,
+            layoutTable = {
+                joinLinesAsTable(pieces.filterIndexed { i, _ -> i in selected }.map { it.box to it.text })
+            },
+            onApply = { text = it },
+            onClose = { chatOpen = false },
+        )
     }
 
     if (showPdfDialog) {
@@ -809,4 +832,3 @@ private fun dragCrop(c: Rect, h: CropHandle, dx: Float, dy: Float, w: Float, hgt
 
 /** Like coerceIn, but never throws when the range is empty (a frame smaller than the minimum). */
 private fun clamp(v: Float, lo: Float, hi: Float): Float = if (hi < lo) v else v.coerceIn(lo, hi)
-
