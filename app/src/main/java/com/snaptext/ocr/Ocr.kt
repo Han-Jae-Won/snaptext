@@ -323,7 +323,15 @@ private fun toDigitLookalike(c: Char): Char = when (c) {
  * Even then each group between separators is fixed on its own (see [fixDigitGroup]), so names and
  * codes such as ISO-9001, B-52 or DB2-10 keep their letters.
  */
-fun fixDigits(text: String): String = numberishToken.replace(text) { m ->
+fun fixDigits(text: String): String = splitMobile.replace(fixLookalikes(text)) { m ->
+    val (head, a, b, tail) = m.destructured
+    if (a.length + b.length in 3..4) "$head$a$b$tail" else m.value
+}
+
+/** A mobile number with a stray space in its middle group: "010-1 234-5678". */
+private val splitMobile = Regex("""(?<![\d-])(01[016789]-)(\d{1,3}) (\d{1,3})(-\d{4})(?![\d-])""")
+
+private fun fixLookalikes(text: String): String = numberishToken.replace(text) { m ->
     val t = m.value
     val swapped = t.map(::toDigitLookalike).joinToString("")
     if (swapped == t || !numberShape.matches(swapped)) return@replace t
