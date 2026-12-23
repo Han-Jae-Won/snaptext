@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import java.io.Closeable
 import java.io.File
@@ -24,6 +25,14 @@ class PdfPages private constructor(private val fd: ParcelFileDescriptor, private
             it.eraseColor(Color.WHITE)
             page.render(it, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
         }
+    }
+
+    /** The text the page itself holds; empty for a scan, and before Android 15, which can't give it. */
+    fun text(index: Int): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return ""
+        return runCatching {
+            renderer.openPage(index).use { page -> page.textContents.joinToString("\n") { it.text } }
+        }.getOrDefault("")
     }
 
     override fun close() {

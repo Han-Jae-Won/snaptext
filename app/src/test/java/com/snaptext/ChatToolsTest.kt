@@ -60,6 +60,7 @@ class ChatToolsTest {
     fun answersHowToQuestions() {
         assertTrue((ChatTools.parse("PDF로 어떻게 저장해요?") as ChatIntent.Help).answer.contains("파일로 저장"))
         assertTrue((ChatTools.parse("PDF 글자는 어떻게 뽑아요?") as ChatIntent.Help).answer.contains("PDF · 파일"))
+        assertTrue((ChatTools.parse("이 문장을 파일로 저장하는 방법은?") as ChatIntent.Help).answer.contains("폴더"))
         assertTrue((ChatTools.parse("기록은 어디서 봐요?") as ChatIntent.Help).answer.contains("시계"))
         assertTrue(ChatTools.parse("뭐 할 수 있어?") is ChatIntent.Help)
         assertNull(ChatHelp.answer("전화번호가 어떻게 되나요?"))
@@ -120,5 +121,18 @@ class ChatToolsTest {
         assertEquals(before, parts.filter { it.op != DiffPart.Op.ADDED }.joinToString("") { it.text })
         assertEquals(after, parts.filter { it.op != DiffPart.Op.REMOVED }.joinToString("") { it.text })
         assertEquals(listOf(DiffPart("같은 글", DiffPart.Op.SAME)), ChatTools.diff("같은 글", "같은 글"))
+    }
+
+    @Test
+    fun helpKnowsTheCollectingFeatures() {
+        mapOf(
+            "서명은 어떻게 저장해요?" to "서명 이미지",
+            "칠판 정리는 어디서 해요?" to "칠판 정리",
+            "가계부는 어디에 있어요?" to "가계부에 적기",
+            "퀴즈는 어떻게 만들어요?" to "퀴즈 카드",
+            "책 문장은 어떻게 모아요?" to "책 문장 모으기",
+        ).forEach { (question, answer) ->
+            assertTrue(question, (ChatTools.parse(question) as ChatIntent.Help).answer.contains(answer))
+        }
     }
 }
