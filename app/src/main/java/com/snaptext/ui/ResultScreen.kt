@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Calculate
@@ -32,6 +34,7 @@ import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloseFullscreen
 import androidx.compose.material.icons.outlined.Crop
+import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.CropFree
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.OpenInFull
@@ -56,6 +59,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,6 +82,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.snaptext.ui.theme.AppCard
 import com.snaptext.ui.theme.AppShape
 import com.snaptext.ui.theme.ButtonLabel
 import com.snaptext.ui.theme.ChoiceChip
@@ -94,6 +99,7 @@ import com.snaptext.ui.theme.Space
 import com.snaptext.ui.theme.appTween
 import com.snaptext.ui.theme.fieldColors
 import com.snaptext.ui.theme.quietRadioColors
+import com.snaptext.HandwritingModel
 import com.snaptext.HashTags
 import com.snaptext.HistoryStore
 import com.snaptext.PdfContentMode
@@ -101,8 +107,10 @@ import com.snaptext.PdfExporter
 import com.snaptext.PdfScanText
 import com.snaptext.PdfSourcePage
 import com.snaptext.ShareHelper
+import com.snaptext.ocr.HandwritingChoice
 import com.snaptext.ocr.OcrLanguage
 import com.snaptext.ocr.Pt
+import com.snaptext.ocr.ReadMode
 import com.snaptext.ocr.joinLines
 import com.snaptext.ocr.joinLinesAsTable
 import kotlinx.coroutines.Dispatchers
@@ -121,8 +129,13 @@ fun ResultScreen(
     initialMergeParagraphs: Boolean,
     geminiApiKey: String,
     onRetake: () -> Unit,
-    onReRecognize: (language: OcrLanguage, tagsOnly: Boolean) -> Unit,
+    onReRecognize: (language: OcrLanguage, tagsOnly: Boolean, mode: ReadMode) -> Unit,
     onUseOriginal: () -> Unit = {},
+    handwritingModel: HandwritingModel.State = HandwritingModel.State.Missing,
+    onDownloadHandwriting: () -> Unit = {},
+    onCancelHandwritingDownload: () -> Unit = {},
+    handwritingOfferClosed: Boolean = false,
+    onCloseHandwritingOffer: () -> Unit = {},
     onTextUsed: (String) -> Unit,
     onAwaitHistorySave: suspend () -> Unit = {},
     onSendToPc: (String) -> Unit = {},
@@ -142,6 +155,9 @@ fun ResultScreen(
     var crop by remember(r) { mutableStateOf<Rect?>(null) }
     var cropHandle by remember { mutableStateOf(CropHandle.NONE) }
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
+    // Handwriting that could not really be read: the guess is shown only when asked for.
+    val hardToRead = remember(r) { HandwritingChoice.isHardToRead(r) }
+    var showGuess by remember(r) { mutableStateOf(false) }
     var photoLarge by remember { mutableStateOf(false) }
     var showPdfDialog by remember { mutableStateOf(false) }
     var showSummaryDialog by remember { mutableStateOf(false) }
@@ -166,8 +182,9 @@ fun ResultScreen(
     }
     fun showTags(on: Boolean) {
         // The first time, the photo is read again more carefully: a plain reading often misses a #.
-        if (on && !s.tagsOnly) {
-            onReRecognize(s.language, true)
+        // Handwriting has no such second look; its tags come straight from the text.
+        if (on && !s.tagsOnly && !r.handwriting) {
+            onReRecognize(s.language, true, ReadMode.PRINT)
             return
         }
         tagsOnly = on
@@ -333,7 +350,13 @@ fun ResultScreen(
             }
             if (s.reRecognizing) {
                 Box(Modifier.fillMaxSize().background(OnCamera.shade), contentAlignment = Alignment.Center) {
-                    Progress(size = 32.dp, color = OnCamera.ink)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Progress(size = 32.dp, color = OnCamera.ink)
+                        if (s.readingHandwriting) {
+                            Spacer(Modifier.height(12.dp))
+                            Text("손글씨로 다시 읽는 중…", color = OnCamera.ink, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
                 }
             }
         }
@@ -365,6 +388,40 @@ fun ResultScreen(
                         modifier = Modifier.weight(1f),
                     )
                     QuietButton(onClick = onRetake) { Text("다시 찍기") }
+                }
+            }
+            s.wantsHandwriting?.let { mode ->
+                if (mode == ReadMode.HANDWRITING || !handwritingOfferClosed) {
+                    HandwritingOffer(
+                        model = handwritingModel,
+                        // Edits made while waiting are not thrown away: then the user starts the re-read.
+                        autoContinue = text == initialText && !s.reRecognizing,
+                        onDownload = onDownloadHandwriting,
+                        onCancel = onCancelHandwritingDownload,
+                        onRead = { onReRecognize(s.language, tagsOnly, mode) },
+                        onClose = if (mode == ReadMode.AUTO) onCloseHandwritingOffer else null,
+                    )
+                }
+            }
+            if (r.handwriting) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Outlined.Draw,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "손글씨로 읽음",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    QuietButton(
+                        onClick = { onReRecognize(s.language, tagsOnly, ReadMode.PRINT) },
+                        enabled = !s.reRecognizing,
+                    ) { Text("인쇄로 다시 읽기") }
                 }
             }
             // Only the paragraph toggle (or "# 태그만" while it is on) stays visible; everything else lives in the "⋯" menu.
@@ -403,8 +460,16 @@ fun ResultScreen(
                             text = { Text(nextLangLabel) },
                             enabled = !s.reRecognizing,
                             leadingIcon = { Icon(Icons.Outlined.Language, contentDescription = null) },
-                            onClick = { showMenu = false; onReRecognize(nextLang, tagsOnly) },
+                            onClick = { showMenu = false; onReRecognize(nextLang, tagsOnly, ReadMode.PRINT) },
                         )
+                        if (!r.handwriting) {
+                            DropdownMenuItem(
+                                text = { Text("손글씨로 다시 읽기") },
+                                enabled = !s.reRecognizing,
+                                leadingIcon = { Icon(Icons.Outlined.Draw, contentDescription = null) },
+                                onClick = { showMenu = false; onReRecognize(s.language, tagsOnly, ReadMode.HANDWRITING) },
+                            )
+                        }
                         if (s.original != null) {
                             DropdownMenuItem(
                                 text = { Text("자르기 전 사진으로 읽기") },
@@ -503,6 +568,8 @@ fun ResultScreen(
                     style = MaterialTheme.typography.bodyLarge,
                     modifier = Modifier.weight(1f).padding(vertical = 12.dp),
                 )
+            } else if (hardToRead && !showGuess) {
+                HardToRead(onShow = { showGuess = true }, modifier = Modifier.weight(1f))
             } else {
                 OutlinedTextField(
                     colors = fieldColors(),
@@ -590,6 +657,79 @@ fun ResultScreen(
 
     if (showAmounts) AmountDialog(text = text, onDismiss = { showAmounts = false })
     if (showNouns) NounsDialog(text = text, onApply = { text = it }, onDismiss = { showNouns = false })
+}
+
+/**
+ * Offers the one-time download of the handwriting model, shows its progress, and goes on to read the photo
+ * as soon as it is there. The print reading below stays usable all the while.
+ */
+@Composable
+private fun HandwritingOffer(
+    model: HandwritingModel.State,
+    autoContinue: Boolean,
+    onDownload: () -> Unit,
+    onCancel: () -> Unit,
+    onRead: () -> Unit,
+    onClose: (() -> Unit)?,
+) {
+    val waited = remember { mutableStateOf(false) }
+    val ready = model == HandwritingModel.State.Ready
+    LaunchedEffect(model) {
+        if (model is HandwritingModel.State.Downloading) waited.value = true
+        if (ready && waited.value && autoContinue) onRead()
+    }
+    AppCard(Modifier.padding(bottom = 8.dp)) {
+        Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            val title: String
+            val detail: String
+            when (model) {
+                is HandwritingModel.State.Downloading -> {
+                    title = "손글씨 인식 받는 중… ${(model.progress * 100).toInt()}%"
+                    detail = "다 받으면 이 사진을 바로 읽어요."
+                }
+                HandwritingModel.State.Ready -> {
+                    title = "손글씨 인식 준비됨"
+                    detail = "이 사진을 손글씨로 다시 읽어요. 고친 글은 새로 읽은 글로 바뀌어요."
+                }
+                is HandwritingModel.State.Failed -> {
+                    title = "손글씨 인식을 준비하지 못했어요"
+                    detail = model.reason.message
+                }
+                HandwritingModel.State.Missing -> {
+                    title = "손글씨인가요?"
+                    detail = "손글씨 인식 파일(${HandwritingModel.sizeLabel})을 한 번만 받으면 인터넷 없이 쓸 수 있어요. 또박또박 쓴 글씨에 맞춰져 있어요."
+                }
+            }
+            Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
+                Text(title, style = MaterialTheme.typography.bodyMedium)
+                Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            when (model) {
+                is HandwritingModel.State.Downloading -> QuietButton(onClick = onCancel) { Text("취소") }
+                HandwritingModel.State.Ready -> QuietButton(onClick = onRead) { Text("읽기") }
+                is HandwritingModel.State.Failed -> QuietButton(onClick = onDownload) { Text("다시 받기") }
+                HandwritingModel.State.Missing -> QuietButton(onClick = onDownload) { Text("받기") }
+            }
+            if (onClose != null && model !is HandwritingModel.State.Downloading) {
+                IconButton(onClick = onClose) { Icon(Icons.Outlined.Close, contentDescription = "닫기", modifier = Modifier.size(20.dp)) }
+            }
+        }
+    }
+}
+
+/** Shown in place of a handwriting reading that is mostly guesses. */
+@Composable
+private fun HardToRead(onShow: () -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
+        Text("읽기 어려운 글씨예요", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(8.dp))
+        listOf(
+            "밝은 곳에서 그림자가 지지 않게 찍어 보세요.",
+            "종이를 정면에서, 글씨가 화면에 가득 차게 찍어 보세요.",
+            "또박또박 쓴 글씨일수록 잘 읽어요. 흘려 쓴 글씨는 어려워요.",
+        ).forEach { Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 4.dp)) }
+        QuietButton(onClick = onShow) { Text("그래도 읽은 글 보기") }
+    }
 }
 
 /** Displays merged text from multi-page batch capture, with AI summary and PDF export & share. */

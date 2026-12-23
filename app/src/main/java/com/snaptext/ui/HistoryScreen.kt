@@ -193,7 +193,7 @@ fun HistoryScreen(
                     Thumb(item, Modifier.size(64.dp).clip(AppShape))
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(formatDate(item.id), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(formatDate(item.id) + if (item.handwriting) " · 손글씨" else "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(texts[item.id].orEmpty(), style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     IconButton(onClick = { vm.togglePinHistory(item.id) }) {
@@ -250,7 +250,7 @@ private fun HistoryDetail(
         Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "뒤로") }
             Text(
-                formatDate(item.id),
+                formatDate(item.id) + if (item.handwriting) " · 손글씨" else "",
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.weight(1f),
                 maxLines = 1,

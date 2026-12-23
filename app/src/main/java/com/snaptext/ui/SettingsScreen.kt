@@ -65,6 +65,7 @@ import com.snaptext.ui.theme.fieldColors
 import com.snaptext.ui.theme.quietRadioColors
 import com.snaptext.ui.theme.quietSwitchColors
 import com.snaptext.GeminiSummarizer
+import com.snaptext.HandwritingModel
 import com.snaptext.OutputMode
 import com.snaptext.PcMethod
 import com.snaptext.Settings
@@ -76,7 +77,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-fun SettingsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> Unit, onClose: () -> Unit) {
+fun SettingsScreen(
+    settings: Settings,
+    onChange: ((Settings) -> Settings) -> Unit,
+    handwritingModel: HandwritingModel.State,
+    onDownloadHandwriting: () -> Unit,
+    onCancelHandwritingDownload: () -> Unit,
+    onDeleteHandwriting: () -> Unit,
+    onClose: () -> Unit,
+) {
     var pickApp by remember { mutableStateOf(false) }
     var editApiKey by remember { mutableStateOf(false) }
     var showHelp by remember { mutableStateOf(false) }
@@ -114,6 +123,10 @@ fun SettingsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> Uni
                     val sub = if (lang == OcrLanguage.ENGLISH) "영수증, 코드, 계좌번호처럼 영어·숫자만 있을 때 쓰세요" else null
                     Choice(lang.label, sub, settings.language == lang) { onChange { it.copy(language = lang) } }
                 }
+            }
+
+            Section("손글씨 인식") {
+                HandwritingModelRow(handwritingModel, onDownloadHandwriting, onCancelHandwritingDownload, onDeleteHandwriting)
             }
 
             Section("카메라 · 텍스트") {
@@ -231,6 +244,48 @@ fun SettingsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> Uni
         },
         onDismiss = { editApiKey = false },
     )
+}
+
+/** The handwriting model: not downloaded, on its way, or on the phone. */
+@Composable
+private fun HandwritingModelRow(
+    model: HandwritingModel.State,
+    onDownload: () -> Unit,
+    onCancel: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                when (model) {
+                    HandwritingModel.State.Missing -> "아직 받지 않았어요"
+                    is HandwritingModel.State.Downloading -> "받는 중… ${(model.progress * 100).toInt()}%"
+                    HandwritingModel.State.Ready -> "쓸 수 있어요 · ${HandwritingModel.sizeLabel}"
+                    is HandwritingModel.State.Failed -> "준비하지 못했어요"
+                },
+                style = MaterialTheme.typography.bodyLarge,
+            )
+            Text(
+                when (model) {
+                    is HandwritingModel.State.Failed -> model.reason.message
+                    HandwritingModel.State.Ready -> "또박또박 쓴 한글에 맞춰져 있어요. 사진은 폰 밖으로 나가지 않아요."
+                    else -> "${HandwritingModel.sizeLabel}를 한 번만 받으면 인터넷 없이 쓸 수 있어요. 또박또박 쓴 한글에 맞춰져 있어요."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        when (model) {
+            HandwritingModel.State.Missing -> QuietButton(onClick = onDownload) { Text("받기") }
+            is HandwritingModel.State.Downloading -> QuietButton(onClick = onCancel) { Text("취소") }
+            HandwritingModel.State.Ready -> QuietButton(onClick = onDelete) { Text("삭제") }
+            is HandwritingModel.State.Failed -> QuietButton(onClick = onDownload) { Text("다시 받기") }
+        }
+    }
 }
 
 @Composable

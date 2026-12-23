@@ -9,6 +9,7 @@ import android.os.Build
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.snaptext.HandwritingModel
 import com.snaptext.HashTags
 import com.snaptext.HistoryItem
 import com.snaptext.HistoryStore
@@ -19,12 +20,15 @@ import com.snaptext.PcSend
 import com.snaptext.PcServer
 import com.snaptext.PdfScanText
 import com.snaptext.PdfSourcePage
+import com.snaptext.ocr.HandwritingChoice
+import com.snaptext.ocr.HandwritingOcr
 import com.snaptext.ocr.MlKitOcr
 import com.snaptext.Settings
 import com.snaptext.SettingsRepository
 import com.snaptext.ShareHelper
 import com.snaptext.ocr.OcrLanguage
 import com.snaptext.ocr.OcrResult
+import com.snaptext.ocr.ReadMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -43,8 +47,11 @@ import kotlin.math.max
 
 sealed interface OcrUiState {
     data object Idle : OcrUiState
-    /** Reading text. [photo] is the frozen shot shown under the scan effect ([fill]: crop like the camera preview). */
-    data class Processing(val photo: Bitmap? = null, val fill: Boolean = true) : OcrUiState
+    /**
+     * Reading text. [photo] is the frozen shot shown under the scan effect ([fill]: crop like the camera preview).
+     * [handwriting]: the first reading was poor and the photo is being read again as handwriting.
+     */
+    data class Processing(val photo: Bitmap? = null, val fill: Boolean = true, val handwriting: Boolean = false) : OcrUiState
     data class Done(
         val result: OcrResult,
         val photo: Bitmap,
@@ -55,6 +62,10 @@ sealed interface OcrUiState {
         val tagsOnly: Boolean = false,
         /** The photo as taken, when [photo] is the page cut out of it. */
         val original: Bitmap? = null,
+        /** Should be read as handwriting, but the model isn't on the phone: the mode to go on with once it is. */
+        val wantsHandwriting: ReadMode? = null,
+        /** With [reRecognizing]: the handwriting model is reading. */
+        val readingHandwriting: Boolean = false,
     ) : OcrUiState
     data class BatchDone(val pages: List<PdfSourcePage>, val combinedText: String) : OcrUiState {
         val pageCount: Int get() = pages.size
@@ -69,6 +80,12 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
     fun updateSettings(change: (Settings) -> Settings) {
         settingsRepo.update(change)
     }
+
+    private val handwriting = HandwritingModel.get(app)
+    val handwritingModel: StateFlow<HandwritingModel.State> = handwriting.state
+    fun downloadHandwriting() = handwriting.download()
+    fun cancelHandwritingDownload() = handwriting.cancel()
+    fun deleteHandwriting() = handwriting.delete()
 
     private val history = HistoryStore(app)
     /** History writes run one at a time in order, so an edit never lands before its photo is saved. */
@@ -196,13 +213,13 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
                     val done = recognize(bitmap, tagsOnly, waitForSave = true, auto = auto)
                     val text = outputText(done.result, tagsOnly)
                     if (text.isBlank()) {
-                        toast(nothingFound(done.result))
+                        toast(nothingFound(done))
                     } else {
                         val photoFile = done.historyId?.let { HistoryStore.photoFile(getApplication(), it) }
                         val page = PdfSourcePage(text = text, photoFile = photoFile, scan = PdfScanText.of(done.result))
                         var count = 0
                         _batchPages.update { list -> (list + page).also { count = it.size } }
-                        toast("${count}번째 페이지 추가됨" + if (done.result.blurry) " · 사진이 흐릿해요" else "")
+                        toast("${count}번째 페이지 추가됨" + warnings(done))
                     }
                 } catch (e: RetakeSignal) {
                     _retake.tryEmit(Unit)
@@ -275,50 +292,106 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Re-runs OCR on the current result photo with another language model, or to look for # tags. */
-    fun reRecognize(lang: OcrLanguage, tagsOnly: Boolean) {
-        val current = _state.value as? OcrUiState.Done ?: return
-        if (current.reRecognizing) return
-        _state.value = current.copy(reRecognizing = true)
-        foreground?.cancel()
-        foreground = viewModelScope.launch {
-            try {
-                val result = MlKitOcr.recognize(current.photo, lang, settings.value.mergeParagraphs, findTags = tagsOnly)
-                if (current.historyId != null && result.text.isNotBlank()) {
-                    withContext(historyIo) { history.updateText(current.historyId, result.text) }
-                    refreshHistory()
-                }
-                _state.value = current.copy(result = result, language = lang, reRecognizing = false, tagsOnly = tagsOnly)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Throwable) {
-                Log.e(TAG, "Re-OCR failed", e)
-                _state.value = current.copy(reRecognizing = false)
-                toast("다시 읽기 실패: ${e.message ?: e.javaClass.simpleName}")
-            }
+    /**
+     * Reads the current result photo again: in another language, for # tags, or as print / handwriting.
+     * [ReadMode.HANDWRITING] and [ReadMode.AUTO] go on from the reading on screen instead of repeating it.
+     */
+    fun reRecognize(lang: OcrLanguage, tagsOnly: Boolean, mode: ReadMode) = reread("Re-OCR") { current ->
+        val before = current.result
+        val reading = if (mode == ReadMode.PRINT || before.handwriting) {
+            read(current.photo, lang, mode, tagsOnly)
+        } else {
+            withHandwriting(current.photo, before, lang, mode)
         }
+        if (mode != ReadMode.PRINT && reading.wantsHandwriting == null && !reading.result.handwriting) {
+            toast(
+                when {
+                    reading.failed -> "손글씨 인식에 실패했어요. 잠시 뒤에 다시 해 보세요."
+                    mode == ReadMode.AUTO -> "인쇄로 읽은 결과가 더 나아서 그대로 뒀어요."
+                    else -> "손글씨를 찾지 못했어요. 밝은 곳에서 정면으로 다시 찍어 보세요."
+                },
+            )
+        }
+        current.copy(
+            result = reading.result,
+            historyId = remember(current.historyId, current.photo, reading.result),
+            language = lang,
+            tagsOnly = tagsOnly,
+            // A print reading for tags or another language doesn't answer the offer.
+            wantsHandwriting = if (mode == ReadMode.PRINT && !before.handwriting) current.wantsHandwriting else reading.wantsHandwriting,
+        )
     }
 
     /** The page was cut out wrongly: reads the whole photo instead and keeps that one in history. */
     fun readOriginal() {
+        val original = (_state.value as? OcrUiState.Done)?.original ?: return
+        reread("Reading the original") { current ->
+            val mode = if (current.result.handwriting) ReadMode.HANDWRITING else settings.value.readMode
+            val reading = read(original, current.language, mode, current.tagsOnly)
+            val id = if (reading.result.text.isBlank()) current.historyId else current.historyId ?: history.newId()
+            if (id != null && reading.result.text.isNotBlank()) saveToHistory(id, original, reading.result)
+            current.copy(
+                result = reading.result, photo = original, original = null, historyId = id,
+                wantsHandwriting = reading.wantsHandwriting,
+            )
+        }
+    }
+
+    /** Runs [block] on the result on screen and shows what it returns; on failure the result stays as it was. */
+    private fun reread(what: String, block: suspend (OcrUiState.Done) -> OcrUiState.Done) {
         val current = _state.value as? OcrUiState.Done ?: return
-        val original = current.original ?: return
         if (current.reRecognizing) return
         _state.value = current.copy(reRecognizing = true)
         foreground?.cancel()
         foreground = viewModelScope.launch {
-            try {
-                val result = MlKitOcr.recognize(original, current.language, settings.value.mergeParagraphs, findTags = current.tagsOnly)
-                val id = if (result.text.isBlank()) current.historyId else current.historyId ?: history.newId()
-                if (id != null && result.text.isNotBlank()) saveToHistory(id, original, result.text)
-                _state.value = current.copy(result = result, photo = original, original = null, historyId = id, reRecognizing = false)
+            _state.value = try {
+                block(current)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                Log.e(TAG, "Reading the original failed", e)
-                _state.value = current.copy(reRecognizing = false)
+                Log.e(TAG, "$what failed", e)
                 toast("다시 읽기 실패: ${e.message ?: e.javaClass.simpleName}")
+                current
             }
+        }
+    }
+
+    /** Keeps a new reading of [photo] in history; a photo without text so far gets its record now. */
+    private suspend fun remember(id: Long?, photo: Bitmap, result: OcrResult): Long? {
+        if (result.text.isBlank()) return id
+        if (id == null) return history.newId().also { saveToHistory(it, photo, result) }
+        withContext(historyIo) { history.updateReading(id, result.text, result.handwriting) }
+        refreshHistory()
+        return id
+    }
+
+    /** [wantsHandwriting]: the model is missing. [failed]: it broke down, so [result] is the print reading. */
+    private class Reading(val result: OcrResult, val wantsHandwriting: ReadMode? = null, val failed: Boolean = false)
+
+    /** ML Kit first; then, when [mode] and the result call for it, the handwriting model. */
+    private suspend fun read(photo: Bitmap, lang: OcrLanguage, mode: ReadMode, tagsOnly: Boolean): Reading =
+        withHandwriting(photo, MlKitOcr.recognize(photo, lang, settings.value.mergeParagraphs, findTags = tagsOnly), lang, mode)
+
+    private suspend fun withHandwriting(photo: Bitmap, print: OcrResult, lang: OcrLanguage, mode: ReadMode): Reading {
+        if (!HandwritingChoice.shouldTry(mode, lang, print)) return Reading(print)
+        val files = handwriting.usableFiles() ?: return Reading(print, wantsHandwriting = mode)
+        _state.update {
+            when (it) {
+                is OcrUiState.Processing -> it.copy(handwriting = true)
+                is OcrUiState.Done -> if (it.reRecognizing) it.copy(readingHandwriting = true) else it
+                else -> it
+            }
+        }
+        return try {
+            val hand = HandwritingOcr.recognize(photo, files, settings.value.mergeParagraphs)
+            Log.i(TAG, "Handwriting ${hand.elapsedMs}ms boxes=${hand.boxCount} sure=${HandwritingChoice.confidence(hand)} print=${HandwritingChoice.confidence(print)}")
+            Reading(HandwritingChoice.better(mode, print, hand))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            // The print reading is still good to show.
+            Log.e(TAG, "Handwriting failed", e)
+            Reading(print, failed = true)
         }
     }
 
@@ -336,8 +409,9 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
                 } else {
                     val lang = settings.value.language
                     val tagsOnly = settings.value.tagsOnly
-                    val result = MlKitOcr.recognize(bitmap, lang, settings.value.mergeParagraphs, findTags = tagsOnly)
-                    OcrUiState.Done(result, bitmap, item.id, lang, tagsOnly = tagsOnly)
+                    val mode = if (item.handwriting) ReadMode.HANDWRITING else settings.value.readMode
+                    val reading = read(bitmap, lang, mode, tagsOnly)
+                    OcrUiState.Done(reading.result, bitmap, item.id, lang, tagsOnly = tagsOnly, wantsHandwriting = reading.wantsHandwriting)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -367,22 +441,27 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
     ): OcrUiState.Done {
         val s = settings.value
         var page: Bitmap? = null
-        val result = ocrSlots.withPermit {
+        val print = ocrSlots.withPermit {
             page = if (s.straightenPage) straightened(bitmap, s.language) else null
             MlKitOcr.recognize(page ?: bitmap, s.language, s.mergeParagraphs, findTags = tagsOnly)
         }
         val photo = page ?: bitmap
         val original = bitmap.takeIf { page != null }
         // Auto capture: a shaken shot is quietly thrown away and taken again (once).
-        if (auto && result.blurry && autoRetried.compareAndSet(false, true)) throw RetakeSignal()
+        if (auto && print.blurry && autoRetried.compareAndSet(false, true)) throw RetakeSignal()
         autoRetried.set(false)
+        val reading = withHandwriting(photo, print, s.language, s.readMode)
+        val result = reading.result
         // Only numbers in the log: the text itself can hold account or ID numbers.
         Log.i(TAG, "OCR ${result.elapsedMs}ms boxes=${result.boxCount} size=${result.imageWidth}x${result.imageHeight} chars=${result.text.length}")
-        if (result.text.isBlank()) return OcrUiState.Done(result, photo, null, s.language, tagsOnly = tagsOnly, original = original)
+        val done = OcrUiState.Done(
+            result, photo, null, s.language, tagsOnly = tagsOnly, original = original, wantsHandwriting = reading.wantsHandwriting,
+        )
+        if (result.text.isBlank()) return done
         val id = history.newId()
-        val save = saveToHistory(id, photo, result.text)
+        val save = saveToHistory(id, photo, result)
         if (waitForSave) save.join()
-        return OcrUiState.Done(result, photo, id, s.language, tagsOnly = tagsOnly, original = original)
+        return done.copy(historyId = id)
     }
 
     /** The page in [bitmap], flattened; null (read the photo as it is) when there is none or it can't be done. */
@@ -396,9 +475,9 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Writes a shot to history in the background; [awaitHistorySave] waits for it. */
-    private fun saveToHistory(id: Long, photo: Bitmap, text: String): Job {
+    private fun saveToHistory(id: Long, photo: Bitmap, result: OcrResult): Job {
         val save = viewModelScope.launch(historyIo, start = CoroutineStart.LAZY) {
-            runCatching { history.save(id, photo, text) }.onFailure { Log.e(TAG, "History save failed", it) }
+            runCatching { history.save(id, photo, result.text, result.handwriting) }.onFailure { Log.e(TAG, "History save failed", it) }
             _historyItems.value = history.list()
         }
         pendingSaves[id] = save
@@ -418,21 +497,28 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         if (tagsOnly) HashTags.join(result.text) else result.text
 
     /** Why there is nothing to hand over: no text at all, or text without any # tag. */
-    private fun nothingFound(result: OcrResult) =
-        if (result.text.isBlank()) "인식된 텍스트가 없습니다." else "# 태그를 찾지 못했어요. 전체 글은 최근 기록에 있어요."
+    private fun nothingFound(done: OcrUiState.Done) =
+        if (done.result.text.isBlank()) "인식된 텍스트가 없습니다." + warnings(done) else "# 태그를 찾지 못했어요. 전체 글은 최근 기록에 있어요."
+
+    /** What the user should know when no result screen is shown. */
+    private fun warnings(done: OcrUiState.Done) = buildString {
+        if (done.result.blurry) append(" · 사진이 흐릿해요")
+        if (HandwritingChoice.isHardToRead(done.result)) append(" · 읽기 어려운 글씨라 틀릴 수 있어요")
+        if (done.wantsHandwriting == ReadMode.HANDWRITING) append(" · 손글씨 인식 파일을 설정에서 받아 주세요")
+    }
 
     private fun deliverQuick(done: OcrUiState.Done, tagsOnly: Boolean) {
         val s = settings.value
         val app = getApplication<Application>()
         val text = outputText(done.result, tagsOnly)
         if (text.isBlank()) {
-            toast(nothingFound(done.result))
+            toast(nothingFound(done))
             return
         }
         when (s.output) {
             OutputMode.APP -> ShareHelper.shareOrCopy(app, text, s.targetPackage)
             else -> ShareHelper.copyToClipboard(
-                app, text, (if (tagsOnly) "복사됨 · $text" else "복사됨 · ${text.length}자") + if (done.result.blurry) " · 사진이 흐릿해요" else "",
+                app, text, (if (tagsOnly) "복사됨 · $text" else "복사됨 · ${text.length}자") + warnings(done),
             )
         }
     }

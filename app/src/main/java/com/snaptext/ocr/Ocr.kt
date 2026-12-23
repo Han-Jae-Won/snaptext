@@ -29,6 +29,8 @@ data class OcrResult(
     val elapsedMs: Long,
     /** The photo looks shaken or out of focus, so the text may be wrong. */
     val blurry: Boolean = false,
+    /** Read by the handwriting model instead of ML Kit. */
+    val handwriting: Boolean = false,
 )
 
 /** A point in image coordinates. */

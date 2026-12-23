@@ -13,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.snaptext.HandwritingModel
 import com.snaptext.ui.theme.AppCard
 import com.snaptext.ui.theme.ScreenSurface
 import com.snaptext.ui.theme.ScreenTitle
@@ -47,6 +48,17 @@ private val topics = listOf(
             "앱으로: 설정에서 고른 앱(카카오톡 등)으로 바로 보내요.",
             "사진 공유: 글자는 읽지 않고 사진만 보내요.",
             "연속: 여러 장을 찍고 \"합쳐서 보기\"로 한 번에 모아요.",
+        ),
+    ),
+    HelpTopic(
+        "손글씨 읽기",
+        listOf(
+            "또박또박 쓴 한글 손글씨를 읽어요. 흘려 쓴 글씨는 틀리거나 못 읽을 수 있어요.",
+            "처음 한 번은 손글씨 인식 파일(${HandwritingModel.sizeLabel})을 받아야 해요. 결과 화면에 안내가 나오거나, 설정의 \"손글씨 인식\"에서 받으면 돼요. 그다음부터는 인터넷이 없어도 돼요.",
+            "카메라의 자동 · 인쇄 · 손글씨에서 골라요. 자동은 먼저 인쇄 글자로 읽고, 잘 안 읽히면 손글씨로 한 번 더 읽어서 더 나은 쪽을 보여 줘요.",
+            "손글씨로 읽은 결과에는 \"손글씨로 읽음\"이 표시돼요. 잘못 골랐으면 \"인쇄로 다시 읽기\"를, 반대로는 ··· 메뉴의 \"손글씨로 다시 읽기\"를 누르세요.",
+            "받은 파일은 설정에서 지울 수 있어요.",
+            "손글씨 인식은 PaddleOCR PP-OCRv5를 바탕으로, 한국지능정보사회진흥원(NIA) AI Hub의 손글씨 데이터로 학습한 공개 모델을 써요.",
         ),
     ),
     HelpTopic(
@@ -168,7 +180,7 @@ private val topics = listOf(
     HelpTopic(
         "내 정보는 안전한가요?",
         listOf(
-            "글자 읽기는 인터넷 없이 폰 안에서만 해요.",
+            "글자 읽기는 인터넷 없이 폰 안에서만 해요. 손글씨도 인식 파일만 받고, 사진은 폰 밖으로 나가지 않아요.",
             "번역도 처음에 언어 데이터만 받고, 글은 폰 밖으로 나가지 않아요.",
             "PC 브라우저로 받기는 같은 Wi-Fi 안에서만 오가고, 코드를 아는 PC만 볼 수 있어요. 코드를 여러 번 틀리면 잠시 잠기고, 설정에서 \"새 코드\"로 바꿀 수 있어요. 암호화되지 않은 연결이라 카페 같은 공용 Wi-Fi에서는 메일이나 파일로 보내는 편이 안전해요.",
             "AI 요약을 쓸 때만 글이 구글로 보내져요.",

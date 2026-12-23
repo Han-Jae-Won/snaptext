@@ -6,7 +6,7 @@
     <!-- "화면 글자 읽기" tile: reads one frame of the screen in a short foreground service. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
-    <!-- Needed only when the user invokes Google AI (Gemini API) summarization. -->
+    <!-- Google AI (Gemini API) summaries, and the one-time downloads: handwriting model, translation packs. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- "PC 브라우저로 받기": find the phone's Wi-Fi address to show to the user. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />

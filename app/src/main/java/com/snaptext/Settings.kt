@@ -2,6 +2,7 @@ package com.snaptext
 
 import android.content.Context
 import com.snaptext.ocr.OcrLanguage
+import com.snaptext.ocr.ReadMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -23,6 +24,10 @@ data class Settings(
     val targetPackage: String? = null,
     val targetLabel: String? = null,
     val language: OcrLanguage = OcrLanguage.KOREAN,
+    /** Read as print, as handwriting, or try both when the print reading is poor. */
+    val readMode: ReadMode = ReadMode.AUTO,
+    /** Closed the "download the handwriting model" card; only an explicit 손글씨 choice shows it again. */
+    val handwritingOfferClosed: Boolean = false,
     val theme: ThemeMode = ThemeMode.SYSTEM,
     val livePreview: Boolean = true,
     val autoCapture: Boolean = false,
@@ -56,6 +61,8 @@ class SettingsRepository private constructor(context: Context) {
         targetPackage = prefs.getString("targetPackage", null),
         targetLabel = prefs.getString("targetLabel", null),
         language = enumOr(prefs.getString("language", null), OcrLanguage.KOREAN),
+        readMode = enumOr(prefs.getString("readMode", null), ReadMode.AUTO),
+        handwritingOfferClosed = prefs.getBoolean("handwritingOfferClosed", false),
         theme = enumOr(prefs.getString("theme", null), ThemeMode.SYSTEM),
         livePreview = prefs.getBoolean("livePreview", true),
         autoCapture = prefs.getBoolean("autoCapture", false),
@@ -79,6 +86,8 @@ class SettingsRepository private constructor(context: Context) {
             .putString("targetPackage", s.targetPackage)
             .putString("targetLabel", s.targetLabel)
             .putString("language", s.language.name)
+            .putString("readMode", s.readMode.name)
+            .putBoolean("handwritingOfferClosed", s.handwritingOfferClosed)
             .putString("theme", s.theme.name)
             .putBoolean("livePreview", s.livePreview)
             .putBoolean("autoCapture", s.autoCapture)
