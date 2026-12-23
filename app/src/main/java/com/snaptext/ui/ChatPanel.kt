@@ -2,7 +2,6 @@ package com.snaptext.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
@@ -19,10 +18,9 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -33,7 +31,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.ZeroCornerSize
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -43,18 +42,13 @@ import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -74,22 +68,29 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.snaptext.ChatIntent
 import com.snaptext.ChatTools
 import com.snaptext.DiffPart
 import com.snaptext.ShareHelper
+import com.snaptext.ui.theme.AppShape
+import com.snaptext.ui.theme.ChoiceChip
+import com.snaptext.ui.theme.PrimaryButton
+import com.snaptext.ui.theme.Progress
+import com.snaptext.ui.theme.QuietButton
+import com.snaptext.ui.theme.ReadingText
+import com.snaptext.ui.theme.SecondaryButton
+import com.snaptext.ui.theme.Space
+import com.snaptext.ui.theme.appTween
+import com.snaptext.ui.theme.fieldColors
 import kotlinx.coroutines.launch
-
-private const val MOVE_MS = 180
 
 /** The panel's share of the height: half, or a little more while the keyboard takes space from both. */
 @Composable
 private fun panelShare(): Float = if (WindowInsets.ime.getBottom(LocalDensity.current) > 0) 0.62f else 0.5f
 
-/** Keeps the result above the open chat panel and the keyboard. */
+/** Keeps the result above the open chat panel; the keyboard is already left out. */
 @Composable
-fun Modifier.aboveChat(): Modifier = imePadding().wrapContentHeight(Alignment.Top).fillMaxHeight(1f - panelShare())
+fun Modifier.aboveChat(): Modifier = wrapContentHeight(Alignment.Top).fillMaxHeight(1f - panelShare())
 
 /** The text being talked about, to read along while the chat is open. */
 @Composable
@@ -97,8 +98,8 @@ fun ChatSourceText(text: String) {
     SelectionContainer {
         Text(
             text,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.fillMaxWidth().heightIn(max = 120.dp).verticalScroll(rememberScrollState()),
+            style = ReadingText,
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         )
     }
 }
@@ -120,30 +121,31 @@ fun ChatPanel(
     val half = panelShare()
     var expanded by remember { mutableStateOf(false) }
     val share = remember { Animatable(0f) }
-    LaunchedEffect(expanded, half) { share.animateTo(if (expanded) 1f else half, tween(MOVE_MS)) }
+    LaunchedEffect(expanded, half) { share.animateTo(if (expanded) 1f else half, appTween()) }
     fun close() {
         scope.launch {
-            share.animateTo(0f, tween(MOVE_MS))
+            share.animateTo(0f, appTween())
             onClose()
         }
     }
     BackHandler { close() }
 
-    BoxWithConstraints(
-        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding(),
-        contentAlignment = Alignment.BottomCenter,
-    ) {
-        val full = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+    val density = LocalDensity.current
+    val bottom = maxOf(WindowInsets.navigationBars.getBottom(density), WindowInsets.ime.getBottom(density))
+    BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding(), contentAlignment = Alignment.BottomCenter) {
+        val full = (constraints.maxHeight - bottom).toFloat().coerceAtLeast(1f)
+        val (height, inset) = with(density) { (full * share.value + bottom).toDp() to bottom.toDp() }
         val drag = rememberDraggableState { dy ->
             scope.launch { share.snapTo((share.value - dy / full).coerceIn(0f, 1f)) }
         }
         Surface(
-            modifier = Modifier.fillMaxWidth().fillMaxHeight(share.value),
-            shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
+            modifier = Modifier.fillMaxWidth().height(height),
+            shape = AppShape.copy(bottomStart = ZeroCornerSize, bottomEnd = ZeroCornerSize),
             color = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         ) {
-            Column(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().padding(bottom = inset)) {
                 Column(
                     Modifier.fillMaxWidth().draggable(
                         drag, Orientation.Vertical,
@@ -153,7 +155,7 @@ fun ChatPanel(
                             when {
                                 moved < -0.12f || velocity > FLING -> if (expanded) expanded = false else close()
                                 (moved > 0.12f || velocity < -FLING) && !expanded -> expanded = true
-                                else -> scope.launch { share.animateTo(from, tween(MOVE_MS)) }
+                                else -> scope.launch { share.animateTo(from, appTween()) }
                             }
                         },
                     ),
@@ -161,9 +163,9 @@ fun ChatPanel(
                 ) {
                     Box(
                         Modifier.padding(top = 8.dp).size(width = 32.dp, height = 4.dp)
-                            .background(MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(2.dp)),
+                            .background(MaterialTheme.colorScheme.outline, CircleShape),
                     )
-                    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().padding(start = Space.edge, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("물어보기", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                         if (session.messages.isNotEmpty()) {
                             IconButton(onClick = session::clear) {
@@ -197,7 +199,7 @@ private fun Conversation(session: ChatSession, text: String, server: ServerAi, o
         if (last >= 0) list.animateScrollToItem(last)
     }
     LazyColumn(
-        modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        modifier.fillMaxWidth().padding(horizontal = Space.edge),
         state = list,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -212,7 +214,7 @@ private fun Conversation(session: ChatSession, text: String, server: ServerAi, o
         }
         items(messages) { m -> if (m.fromUser) Question(m.text) else Answer(m, text, onApply) }
         session.offer?.let {
-            item { OutlinedButton(onClick = session::takeOffer) { Text("서버 AI로 요약하기") } }
+            item { SecondaryButton(onClick = session::takeOffer) { Text("서버 AI로 요약하기") } }
         }
         session.pending?.let { request ->
             item { Consent(request, session.earlierServerAnswers().isNotEmpty(), { session.agree(server) }, session::decline) }
@@ -220,10 +222,10 @@ private fun Conversation(session: ChatSession, text: String, server: ServerAi, o
         session.status?.let { status ->
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    Progress(16.dp)
                     Spacer(Modifier.width(8.dp))
-                    Text(status, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                    TextButton(onClick = session::stop) { Text("멈춤") }
+                    Text(status, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    QuietButton(onClick = session::stop) { Text("멈춤") }
                 }
             }
         }
@@ -238,7 +240,7 @@ private fun Question(text: String) {
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSecondaryContainer,
             modifier = Modifier.widthIn(max = 280.dp)
-                .background(MaterialTheme.colorScheme.secondaryContainer, RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.secondaryContainer, AppShape)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
         )
     }
@@ -258,10 +260,10 @@ private fun Answer(m: ChatMessage, currentText: String, onApply: (String) -> Uni
         }
         if (m.style != ChatStyle.INFO) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { ShareHelper.copyToClipboard(context, m.text) }) { Text("복사") }
+                QuietButton(onClick = { ShareHelper.copyToClipboard(context, m.text) }) { Text("복사") }
                 if (m.style == ChatStyle.REWRITE) {
                     // Only while the text is still the one that was rewritten, so later edits are never lost.
-                    TextButton(onClick = { onApply(m.text) }, enabled = currentText == m.original) {
+                    QuietButton(onClick = { onApply(m.text) }, enabled = currentText == m.original) {
                         Text(if (currentText == m.text) "적용됨" else "적용")
                     }
                 }
@@ -276,7 +278,7 @@ private fun Answer(m: ChatMessage, currentText: String, onApply: (String) -> Uni
             },
         )
         if (notes.isNotEmpty()) {
-            Text(notes.joinToString(" · "), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(notes.joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -291,7 +293,7 @@ private fun TableView(tsv: String) {
                 for (i in 0 until columns) {
                     Text(
                         row.getOrElse(i) { "" },
-                        fontSize = 14.sp,
+                        style = MaterialTheme.typography.bodyMedium,
                         textAlign = if (i > 0) TextAlign.End else TextAlign.Start,
                         modifier = Modifier.weight(if (i == 0) 2f else 1f).padding(start = if (i > 0) 8.dp else 0.dp),
                     )
@@ -309,7 +311,7 @@ private fun TranslationView(original: String, translated: String) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         pairs.forEach { (from, to) ->
             Column {
-                Text(from, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(from, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(to, style = MaterialTheme.typography.bodyMedium)
             }
         }
@@ -341,20 +343,20 @@ private fun RewriteView(original: String, rewritten: String) {
 private fun Consent(request: ServerRequest, withEarlier: Boolean, onAgree: () -> Unit, onDecline: () -> Unit) {
     Column(
         Modifier.fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant, AppShape)
             .padding(16.dp),
     ) {
-        Text("이 글자를 서버로 보내 처리할까요?", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+        Text("이 글자를 서버로 보내 처리할까요?", style = MaterialTheme.typography.titleMedium)
         Text(
             "읽은 글 ${request.text.trim().length}자와 질문" + (if (withEarlier) ", 앞선 서버 대화" else "") +
                 "를 구글 서버로 보내요. 무료 API 키로 보낸 글은 구글이 제품 개선에 쓸 수 있어요.",
-            fontSize = 14.sp,
+            style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(vertical = 8.dp),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = onDecline, modifier = Modifier.weight(1f)) { Text("보내지 않기") }
-            Button(onClick = onAgree, modifier = Modifier.weight(1f)) { Text("보내기") }
+            SecondaryButton(onClick = onDecline, modifier = Modifier.weight(1f)) { Text("보내지 않기") }
+            PrimaryButton(onClick = onAgree, modifier = Modifier.weight(1f)) { Text("보내기") }
         }
     }
 }
@@ -371,10 +373,15 @@ private fun Questions(session: ChatSession, text: String, onAsk: (String, ChatIn
         input = ""
         onAsk(question, ChatTools.parse(question))
     }
-    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
+    Column(Modifier.fillMaxWidth().padding(start = Space.edge, end = Space.edge, bottom = Space.small)) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             chips.forEach { chip ->
-                AssistChip(onClick = { onAsk(chip.label, ChatTools.intentOf(chip)) }, enabled = idle, label = { Text(chip.label) })
+                ChoiceChip(
+                    selected = false,
+                    onClick = { onAsk(chip.label, ChatTools.intentOf(chip)) },
+                    label = { Text(chip.label) },
+                    enabled = idle,
+                )
             }
         }
         OutlinedTextField(
@@ -383,7 +390,9 @@ private fun Questions(session: ChatSession, text: String, onAsk: (String, ChatIn
             modifier = Modifier.fillMaxWidth(),
             placeholder = { Text("직접 물어보기") },
             maxLines = 3,
-            shape = RoundedCornerShape(12.dp),
+            colors = fieldColors(),
+            textStyle = MaterialTheme.typography.bodyLarge,
+            shape = AppShape,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
             keyboardActions = KeyboardActions(onSend = { send() }),
             trailingIcon = {

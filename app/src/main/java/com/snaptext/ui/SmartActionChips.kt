@@ -8,17 +8,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Email
-import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.Phone
-import androidx.compose.material.icons.filled.Event
-import androidx.compose.material.icons.filled.LocalShipping
-import androidx.compose.material.icons.filled.PersonAdd
-import androidx.compose.material.icons.filled.Place
-import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Email
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Phone
+import androidx.compose.material.icons.outlined.Event
+import androidx.compose.material.icons.outlined.LocalShipping
+import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material.icons.outlined.Place
+import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -39,22 +41,26 @@ fun SmartActionChips(text: String, modifier: Modifier = Modifier) {
         modifier = modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .padding(vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         actions.forEach { action ->
             val icon = when (action.type) {
-                SmartActionType.URL -> Icons.Filled.Language
-                SmartActionType.EMAIL -> Icons.Filled.Email
-                SmartActionType.PHONE -> Icons.Filled.Phone
-                SmartActionType.ACCOUNT -> Icons.Filled.ContentCopy
-                SmartActionType.CONTACT -> Icons.Filled.PersonAdd
-                SmartActionType.EVENT -> Icons.Filled.Event
-                SmartActionType.ADDRESS -> Icons.Filled.Place
-                SmartActionType.PARCEL -> Icons.Filled.LocalShipping
-                SmartActionType.WIFI -> Icons.Filled.Wifi
+                SmartActionType.URL -> Icons.Outlined.Language
+                SmartActionType.EMAIL -> Icons.Outlined.Email
+                SmartActionType.PHONE -> Icons.Outlined.Phone
+                SmartActionType.ACCOUNT -> Icons.Outlined.ContentCopy
+                SmartActionType.CONTACT -> Icons.Outlined.PersonAdd
+                SmartActionType.EVENT -> Icons.Outlined.Event
+                SmartActionType.ADDRESS -> Icons.Outlined.Place
+                SmartActionType.PARCEL -> Icons.Outlined.LocalShipping
+                SmartActionType.WIFI -> Icons.Outlined.Wifi
             }
             AssistChip(
+                colors = AssistChipDefaults.assistChipColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    leadingIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
                 onClick = { SmartActions.execute(context, action) },
                 label = { Text(action.label, maxLines = 1) },
                 leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
