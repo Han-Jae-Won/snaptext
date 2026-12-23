@@ -77,6 +77,20 @@ fun joinLines(items: List<Pair<TextBox, String>>, mergeParagraphs: Boolean = fal
 
 private typealias Item = Pair<TextBox, String>
 
+/** One line of text and how tall it was written. */
+data class TextLine(val text: String, val height: Float)
+
+/** The lines in the reading order of [joinLines], never merged into paragraphs. */
+fun readingLines(items: List<Pair<TextBox, String>>): List<TextLine> {
+    if (items.isEmpty()) return emptyList()
+    val upright = deskew(items)
+    val layout = Layout(median(upright.map { it.first.height }).coerceAtLeast(1f))
+    val regions = layout.regions(upright, 0)
+    return (if (layout.splitColumns) regions else listOf(upright)).flatMap(::groupRows).map { row ->
+        TextLine(row.sortedBy { it.first.minX }.joinToString(" ") { it.second }, median(row.map { it.first.height }))
+    }
+}
+
 /**
  * Text for pasting into a spreadsheet: one row per line, with a tab wherever the pieces of a row
  * are clearly apart (separate cells), so receipts and tables land in separate columns.

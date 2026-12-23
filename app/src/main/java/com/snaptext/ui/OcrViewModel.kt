@@ -7,6 +7,7 @@ import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
 import android.util.Log
+import androidx.compose.ui.geometry.Rect
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.snaptext.HandwritingModel
@@ -20,8 +21,11 @@ import com.snaptext.PcSend
 import com.snaptext.PcServer
 import com.snaptext.PdfScanText
 import com.snaptext.PdfSourcePage
+import com.snaptext.ocr.BoardMemo
 import com.snaptext.ocr.HandwritingChoice
 import com.snaptext.ocr.HandwritingOcr
+import com.snaptext.ocr.ImageQuality
+import com.snaptext.ocr.InkMap
 import com.snaptext.ocr.MlKitOcr
 import com.snaptext.Settings
 import com.snaptext.SettingsRepository
@@ -71,6 +75,29 @@ sealed interface OcrUiState {
         val pageCount: Int get() = pages.size
     }
     data class Error(val message: String) : OcrUiState
+}
+
+/** A board turned into a memo; blank when nothing was read. */
+data class BoardReading(
+    val memo: String,
+    /** Looks handwritten, but the handwriting model isn't on the phone. */
+    val needsHandwriting: Boolean = false,
+    val unsure: Boolean = false,
+)
+
+/** [frame] (in pixels) cut out of [src] and made at most [maxSide] long; [src] itself when nothing changes. */
+internal fun cropped(src: Bitmap, frame: Rect?, maxSide: Int): Bitmap {
+    val part = if (frame == null) src else {
+        val x = frame.left.toInt().coerceIn(0, src.width - 1)
+        val y = frame.top.toInt().coerceIn(0, src.height - 1)
+        Bitmap.createBitmap(
+            src, x, y,
+            (frame.right.toInt() - x).coerceIn(1, src.width - x), (frame.bottom.toInt() - y).coerceIn(1, src.height - y),
+        )
+    }
+    val longest = max(part.width, part.height)
+    if (longest <= maxSide) return part
+    return ImageQuality.scaledSmooth(part, maxSide.toFloat() / longest).also { if (part !== src) part.recycle() }
 }
 
 class OcrViewModel(app: Application) : AndroidViewModel(app) {
@@ -337,6 +364,41 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * "칠판 정리": evens out glare and shadows (and turns chalk on a dark board into dark on light), reads the
+     * board both ways and turns the better reading into a memo. The result on screen stays as it is.
+     */
+    suspend fun readBoard(photo: Bitmap, frame: Rect?, lang: OcrLanguage): BoardReading {
+        var part: Bitmap? = null
+        var clean: Bitmap? = null
+        try {
+            val mode = if (settings.value.readMode == ReadMode.HANDWRITING) ReadMode.HANDWRITING else ReadMode.AUTO
+            val source = withContext(Dispatchers.Default) {
+                cropped(photo, frame, BOARD_SIDE).also {
+                    if (it !== photo) part = it
+                    clean = cleanBoard(it)
+                }
+            }
+            val readings = listOf(read(clean!!, lang, mode, tagsOnly = false), read(source, lang, mode, tagsOnly = false))
+            val best = readings.maxBy { HandwritingChoice.score(it.result) }
+            return BoardReading(
+                memo = BoardMemo.of(best.result.pieces, java.time.LocalDate.now()),
+                needsHandwriting = best.wantsHandwriting != null,
+                unsure = HandwritingChoice.isHardToRead(best.result),
+            )
+        } finally {
+            clean?.recycle()
+            part?.recycle()
+        }
+    }
+
+    private fun cleanBoard(src: Bitmap): Bitmap {
+        val px = IntArray(src.width * src.height)
+        src.getPixels(px, 0, src.width, 0, 0, src.width, src.height)
+        val out = InkMap.onBoard(px, src.width, src.height).blackOnWhite()
+        return Bitmap.createBitmap(out, src.width, src.height, Bitmap.Config.ARGB_8888)
+    }
+
     /** Runs [block] on the result on screen and shows what it returns; on failure the result stays as it was. */
     private fun reread(what: String, block: suspend (OcrUiState.Done) -> OcrUiState.Done) {
         val current = _state.value as? OcrUiState.Done ?: return
@@ -588,5 +650,6 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         /** Shots waiting or being read in the background before the shutter says to wait. */
         const val MAX_PENDING = 3
         const val MAX_IMPORT_SIDE = 4096
+        const val BOARD_SIDE = 2560
     }
 }

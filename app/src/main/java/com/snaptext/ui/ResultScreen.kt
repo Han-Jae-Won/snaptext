@@ -43,6 +43,7 @@ import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.PictureAsPdf
@@ -74,6 +75,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -140,6 +142,7 @@ fun ResultScreen(
     onAwaitHistorySave: suspend () -> Unit = {},
     onSendToPc: (String) -> Unit = {},
     returnAfterSend: Boolean = false,
+    onReadBoard: suspend (Rect?) -> BoardReading = { BoardReading("") },
 ) {
     val context = LocalContext.current
     val r = s.result
@@ -165,6 +168,7 @@ fun ResultScreen(
     var showTranslate by remember { mutableStateOf(false) }
     var showAmounts by remember { mutableStateOf(false) }
     var showNouns by remember { mutableStateOf(false) }
+    var extra by remember { mutableStateOf<Extra?>(null) }
     var chatOpen by remember { mutableStateOf(false) }
     val chat = rememberChatSession(s.historyId)
     val speaker = rememberSpeaker()
@@ -309,30 +313,7 @@ fun ResultScreen(
                 crop?.let { c ->
                     val tl = toView(Pt(c.left, c.top))
                     val br = toView(Pt(c.right, c.bottom))
-                    val shade = Color(0x88000000)
-                    // Dim everything outside the frame.
-                    drawRect(shade, Offset(0f, 0f), Size(size.width, tl.y))
-                    drawRect(shade, Offset(0f, br.y), Size(size.width, size.height - br.y))
-                    drawRect(shade, Offset(0f, tl.y), Size(tl.x, br.y - tl.y))
-                    drawRect(shade, Offset(br.x, tl.y), Size(size.width - br.x, br.y - tl.y))
-                    drawRect(Color.White, tl, Size(br.x - tl.x, br.y - tl.y), style = Stroke(2.dp.toPx()))
-                    // Corner handles (L shapes) and edge handles (short bars).
-                    val arm = 18.dp.toPx()
-                    val thick = 4.dp.toPx()
-                    listOf(
-                        Triple(tl, 1f, 1f), Triple(Offset(br.x, tl.y), -1f, 1f),
-                        Triple(Offset(tl.x, br.y), 1f, -1f), Triple(br, -1f, -1f),
-                    ).forEach { (p, dx, dy) ->
-                        drawLine(Color.White, p, Offset(p.x + dx * arm, p.y), thick)
-                        drawLine(Color.White, p, Offset(p.x, p.y + dy * arm), thick)
-                    }
-                    val midX = (tl.x + br.x) / 2
-                    val midY = (tl.y + br.y) / 2
-                    val bar = 10.dp.toPx()
-                    drawLine(Color.White, Offset(midX - bar, tl.y), Offset(midX + bar, tl.y), thick)
-                    drawLine(Color.White, Offset(midX - bar, br.y), Offset(midX + bar, br.y), thick)
-                    drawLine(Color.White, Offset(tl.x, midY - bar), Offset(tl.x, midY + bar), thick)
-                    drawLine(Color.White, Offset(br.x, midY - bar), Offset(br.x, midY + bar), thick)
+                    drawCropFrame(tl, br)
                 }
             }
             if (crop == null) {
@@ -558,6 +539,12 @@ fun ResultScreen(
                                 onClick = { showMenu = false; textUsed(text); showPdfDialog = true },
                             )
                         }
+                        DropdownMenuItem(
+                            text = { Text("활용하기") },
+                            enabled = !s.reRecognizing,
+                            leadingIcon = { Icon(Icons.Outlined.CollectionsBookmark, contentDescription = null) },
+                            onClick = { showMenu = false; extra = Extra.CHOOSE },
+                        )
                     }
                 }
             }
@@ -659,6 +646,19 @@ fun ResultScreen(
 
     if (showAmounts) AmountDialog(text = text, onDismiss = { showAmounts = false })
     if (showNouns) NounsDialog(text = text, onApply = { text = it }, onDismiss = { showNouns = false })
+    extra?.let { open ->
+        ExtraTools(
+            open = open,
+            onOpen = { extra = it },
+            photo = s.photo,
+            // A guess nobody has looked at should not be collected.
+            text = if (hardToRead && !showGuess) "" else text,
+            historyId = s.historyId,
+            frame = crop,
+            onReadBoard = { onReadBoard(crop) },
+            onApply = { text = it },
+        )
+    }
 }
 
 /**
@@ -941,11 +941,39 @@ private fun PdfExportDialog(
     )
 }
 
+/** The selection frame: everything outside dimmed, with handles on corners and edges. */
+internal fun DrawScope.drawCropFrame(tl: Offset, br: Offset) {
+    val shade = Color(0x88000000)
+    // Dim everything outside the frame.
+    drawRect(shade, Offset(0f, 0f), Size(size.width, tl.y))
+    drawRect(shade, Offset(0f, br.y), Size(size.width, size.height - br.y))
+    drawRect(shade, Offset(0f, tl.y), Size(tl.x, br.y - tl.y))
+    drawRect(shade, Offset(br.x, tl.y), Size(size.width - br.x, br.y - tl.y))
+    drawRect(Color.White, tl, Size(br.x - tl.x, br.y - tl.y), style = Stroke(2.dp.toPx()))
+    // Corner handles (L shapes) and edge handles (short bars).
+    val arm = 18.dp.toPx()
+    val thick = 4.dp.toPx()
+    listOf(
+        Triple(tl, 1f, 1f), Triple(Offset(br.x, tl.y), -1f, 1f),
+        Triple(Offset(tl.x, br.y), 1f, -1f), Triple(br, -1f, -1f),
+    ).forEach { (p, dx, dy) ->
+        drawLine(Color.White, p, Offset(p.x + dx * arm, p.y), thick)
+        drawLine(Color.White, p, Offset(p.x, p.y + dy * arm), thick)
+    }
+    val midX = (tl.x + br.x) / 2
+    val midY = (tl.y + br.y) / 2
+    val bar = 10.dp.toPx()
+    drawLine(Color.White, Offset(midX - bar, tl.y), Offset(midX + bar, tl.y), thick)
+    drawLine(Color.White, Offset(midX - bar, br.y), Offset(midX + bar, br.y), thick)
+    drawLine(Color.White, Offset(tl.x, midY - bar), Offset(tl.x, midY + bar), thick)
+    drawLine(Color.White, Offset(br.x, midY - bar), Offset(br.x, midY + bar), thick)
+}
+
 /** Which part of the selection frame a drag grabbed. */
-private enum class CropHandle { NONE, MOVE, LEFT, TOP, RIGHT, BOTTOM, TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT }
+internal enum class CropHandle { NONE, MOVE, LEFT, TOP, RIGHT, BOTTOM, TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT }
 
 /** Corners win over edges, edges over the middle; [t] is the touch tolerance in view pixels. */
-private fun pickHandle(v: Rect, p: Offset, t: Float): CropHandle {
+internal fun pickHandle(v: Rect, p: Offset, t: Float): CropHandle {
     fun near(a: Offset) = (a - p).getDistance() < t * 1.3f
     return when {
         near(v.topLeft) -> CropHandle.TOP_LEFT
@@ -962,7 +990,7 @@ private fun pickHandle(v: Rect, p: Offset, t: Float): CropHandle {
 }
 
 /** Moves or resizes [c] (image pixels) by (dx, dy), keeping it inside the image and at least [minSide] big. */
-private fun dragCrop(c: Rect, h: CropHandle, dx: Float, dy: Float, w: Float, hgt: Float, minSide: Float): Rect {
+internal fun dragCrop(c: Rect, h: CropHandle, dx: Float, dy: Float, w: Float, hgt: Float, minSide: Float): Rect {
     if (h == CropHandle.MOVE) {
         val nx = (c.left + dx).coerceIn(0f, max(0f, w - c.width))
         val ny = (c.top + dy).coerceIn(0f, max(0f, hgt - c.height))

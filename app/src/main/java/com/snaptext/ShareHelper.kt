@@ -10,6 +10,7 @@ import android.graphics.drawable.Drawable
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import java.io.File
+import java.io.OutputStream
 
 data class ShareTarget(val packageName: String, val label: String, val icon: Drawable?)
 
@@ -25,26 +26,31 @@ object ShareHelper {
     }
 
     /** Saves a captured photo into cacheDir/share so it can be shared directly via FileProvider. */
-    fun writeShareableImage(context: Context, bitmap: Bitmap): File {
+    fun writeShareableImage(context: Context, bitmap: Bitmap): File = shareFile(context, "jpg") { out ->
+        if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)) error("JPEG 압축에 실패했어요.")
+    }
+
+    /** Like [writeShareableImage], but keeps transparent parts. */
+    fun writeShareablePng(context: Context, bitmap: Bitmap): File = shareFile(context, "png") { out ->
+        if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)) error("PNG 압축에 실패했어요.")
+    }
+
+    private fun shareFile(context: Context, extension: String, write: (OutputStream) -> Unit): File {
         val dir = File(context.cacheDir, "share").apply { mkdirs() }
         // Keep only the latest few cached images so active shares stay valid without growing cache.
         dir.listFiles()
             ?.sortedByDescending { it.lastModified() }
             ?.drop(4)
             ?.forEach { it.delete() }
-        val file = File(dir, "SnapText_${System.currentTimeMillis()}.jpg")
-        file.outputStream().use { out ->
-            if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)) {
-                error("JPEG 압축에 실패했어요.")
-            }
-        }
+        val file = File(dir, "SnapText_${System.currentTimeMillis()}.$extension")
+        file.outputStream().use(write)
         return file
     }
 
     fun openImageShareSheet(context: Context, file: File) {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "image/jpeg"
+            type = if (file.extension == "png") "image/png" else "image/jpeg"
             putExtra(Intent.EXTRA_STREAM, uri)
             clipData = ClipData.newRawUri("SnapText Photo", uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

@@ -100,6 +100,11 @@ fun HistoryScreen(
         )
         return
     }
+    var showCollection by remember { mutableStateOf(false) }
+    if (showCollection) {
+        CollectionScreen(onClose = { showCollection = false })
+        return
+    }
     val context = LocalContext.current
     // Long-press a row to pick several records, then copy, share or delete them together.
     var picked by remember { mutableStateOf(emptySet<Long>()) }
@@ -136,7 +141,9 @@ fun HistoryScreen(
                 }) { Icon(Icons.Outlined.Delete, contentDescription = "삭제") }
             }
         } else {
-            ScreenTitle("최근 기록", onBack = onClose)
+            ScreenTitle("최근 기록", onBack = onClose) {
+                QuietButton(onClick = { showCollection = true }) { Text("모음") }
+            }
         }
         if (items.isNotEmpty()) {
             OutlinedTextField(
