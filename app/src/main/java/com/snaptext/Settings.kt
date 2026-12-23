@@ -26,6 +26,8 @@ data class Settings(
     val theme: ThemeMode = ThemeMode.SYSTEM,
     val livePreview: Boolean = true,
     val autoCapture: Boolean = false,
+    /** Cut out and flatten the page in a photo before reading it. */
+    val straightenPage: Boolean = true,
     val pcServer: Boolean = false,
     val pcMethod: PcMethod = PcMethod.BROWSER,
     val myEmail: String = "",
@@ -57,6 +59,7 @@ class SettingsRepository private constructor(context: Context) {
         theme = enumOr(prefs.getString("theme", null), ThemeMode.SYSTEM),
         livePreview = prefs.getBoolean("livePreview", true),
         autoCapture = prefs.getBoolean("autoCapture", false),
+        straightenPage = prefs.getBoolean("straightenPage", true),
         pcServer = prefs.getBoolean("pcServer", false),
         pcMethod = enumOr(prefs.getString("pcMethod", null), PcMethod.BROWSER),
         myEmail = prefs.getString("myEmail", null).orEmpty(),
@@ -79,6 +82,7 @@ class SettingsRepository private constructor(context: Context) {
             .putString("theme", s.theme.name)
             .putBoolean("livePreview", s.livePreview)
             .putBoolean("autoCapture", s.autoCapture)
+            .putBoolean("straightenPage", s.straightenPage)
             .putBoolean("pcServer", s.pcServer)
             .putString("pcMethod", s.pcMethod.name)
             .putString("myEmail", s.myEmail.trim())

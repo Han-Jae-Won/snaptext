@@ -130,6 +130,7 @@ import android.content.Intent
 import android.net.Uri
 import com.snaptext.ocr.MlKitOcr
 import com.snaptext.ocr.OcrLanguage
+import com.snaptext.ocr.Pt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.launch
@@ -460,6 +461,7 @@ private fun CameraContent(
                 liveScanActive = liveScanActive,
                 liveScanIntervalMs = if (settings.autoCapture) LIVE_SCAN_INTERVAL_AUTO_MS else LIVE_SCAN_INTERVAL_PREVIEW_MS,
                 language = settings.language,
+                findPage = settings.straightenPage,
                 liveScan = liveScan,
                 onLiveScan = { liveScan = it },
                 onExposureRangeChanged = { range ->
@@ -722,6 +724,7 @@ private fun CameraContent(
                     geminiApiKey = settings.geminiApiKey,
                     onRetake = vm::reset,
                     onReRecognize = vm::reRecognize,
+                    onUseOriginal = vm::readOriginal,
                     onTextUsed = { vm.updateHistoryText(s.historyId, it) },
                     onAwaitHistorySave = { vm.awaitHistorySave(s.historyId) },
                     onSendToPc = vm::sendToPc,
@@ -792,6 +795,7 @@ private fun CameraPreviewLayer(
     liveScanActive: Boolean,
     liveScanIntervalMs: Long,
     language: OcrLanguage,
+    findPage: Boolean,
     liveScan: LiveScanResult?,
     onLiveScan: (LiveScanResult?) -> Unit,
     onExposureRangeChanged: (Range<Int>?) -> Unit,
@@ -805,6 +809,7 @@ private fun CameraPreviewLayer(
     val focusAnim = remember { Animatable(0f) }
 
     val latestLang by rememberUpdatedState(language)
+    val latestFindPage by rememberUpdatedState(findPage)
     val latestIntervalMs by rememberUpdatedState(liveScanIntervalMs)
     val latestOnLiveScan by rememberUpdatedState(onLiveScan)
     val latestOnExposureRange by rememberUpdatedState(onExposureRangeChanged)
@@ -895,6 +900,7 @@ private fun CameraPreviewLayer(
                     bitmap = bm,
                     rotationDegrees = rotation,
                     lang = latestLang,
+                    findPage = latestFindPage,
                     onResult = { scan -> mainExecutor.execute { latestOnLiveScan(scan) } },
                     onComplete = { busy.set(false) },
                 )
@@ -913,19 +919,19 @@ private fun CameraPreviewLayer(
     AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
 
     // Live detected text outlines (mapped to PreviewView FILL_CENTER)
-    if (liveScanActive && liveScan != null && liveScan.boxes.isNotEmpty() && liveScan.imageWidth > 0 && liveScan.imageHeight > 0) {
+    if (liveScanActive && liveScan != null && (liveScan.boxes.isNotEmpty() || liveScan.page != null) && liveScan.imageWidth > 0 && liveScan.imageHeight > 0) {
         Canvas(Modifier.fillMaxSize()) {
             val scale = max(size.width / liveScan.imageWidth, size.height / liveScan.imageHeight)
             val offX = (size.width - liveScan.imageWidth * scale) / 2f
             val offY = (size.height - liveScan.imageHeight * scale) / 2f
+            fun outline(pts: List<Pt>) = Path().apply {
+                moveTo(offX + pts[0].x * scale, offY + pts[0].y * scale)
+                pts.drop(1).forEach { lineTo(offX + it.x * scale, offY + it.y * scale) }
+                close()
+            }
+            liveScan.page?.let { drawPath(outline(it.corners), Color.White, style = Stroke(1.5.dp.toPx())) }
             liveScan.boxes.forEach { box ->
-                val pts = box.corners
-                val path = Path().apply {
-                    moveTo(offX + pts[0].x * scale, offY + pts[0].y * scale)
-                    pts.drop(1).forEach { lineTo(offX + it.x * scale, offY + it.y * scale) }
-                    close()
-                }
-                drawPath(path, Color(0xB3FFFFFF), style = Stroke(1.dp.toPx()))
+                drawPath(outline(box.corners), Color(0xB3FFFFFF), style = Stroke(1.dp.toPx()))
             }
         }
     }

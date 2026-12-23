@@ -182,4 +182,12 @@ class JoinLinesTest {
     fun returnsEmptyForEmptyInput() {
         assertEquals("", joinLines(emptyList(), mergeParagraphs = true))
     }
+
+    @Test
+    fun closesStrayGapInsideMobileNumber() {
+        assertEquals("담당자 010-1234-5678", fixDigits("담당자 010-1 234-5678"))
+        assertEquals("010-123-4567", fixDigits("010-12 3-4567"))
+        assertEquals("110-23 456-7890", fixDigits("110-23 456-7890"))
+        assertEquals("010-123 456-7890", fixDigits("010-123 456-7890"))
+    }
 }

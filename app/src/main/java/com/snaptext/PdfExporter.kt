@@ -15,6 +15,9 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import androidx.core.content.FileProvider
+import com.snaptext.ocr.OcrResult
+import com.snaptext.ocr.TextBox
+import com.snaptext.ocr.angle
 import java.io.File
 import java.io.OutputStream
 import java.text.SimpleDateFormat
@@ -24,14 +27,25 @@ import kotlin.math.min
 
 enum class PdfContentMode(val label: String, val description: String) {
     TEXT_ONLY("텍스트만", "편집한 글자를 A4 문서로 깔끔하게 저장"),
-    PHOTO_AND_TEXT("사진 + 텍스트", "촬영한 원본 사진과 인식된 글자를 함께 저장"),
-    PHOTO_ONLY("사진만", "촬영한 문서 사진만 스캔본 PDF로 저장"),
+    PHOTO_AND_TEXT("사진 + 텍스트", "사진과 인식된 글자를 함께 저장"),
+    PHOTO_ONLY("사진만", "사진만 스캔본으로 저장. 글자 검색도 돼요"),
 }
 
 data class PdfSourcePage(
     val text: String,
     val photoFile: File?,
+    /** What was read from the photo and where, so its text can be searched and copied in the PDF. */
+    val scan: PdfScanText? = null,
 )
+
+/** Lines of text with their boxes, in pixels of an image [width] x [height]. */
+class PdfScanText(val width: Int, val height: Int, val lines: List<Pair<TextBox, String>>) {
+    companion object {
+        fun of(result: OcrResult): PdfScanText? =
+            if (result.imageWidth <= 0 || result.imageHeight <= 0) null
+            else PdfScanText(result.imageWidth, result.imageHeight, result.pieces.map { it.box to it.text })
+    }
+}
 
 object PdfExporter {
     private const val A4_WIDTH = 595
@@ -172,7 +186,32 @@ object PdfExporter {
                 canvas.drawText("- $num -", pageW / 2f, pageH - MARGIN / 2f, footerPaint)
             }
 
-            fun addPhotoPage(file: File, caption: String?) {
+            val scanPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.BLACK
+                typeface = Typeface.DEFAULT
+            }
+
+            /** Puts each line where it is in the photo. The photo is drawn over it, so it can be found but not seen. */
+            fun drawScanText(canvas: android.graphics.Canvas, scan: PdfScanText, left: Float, top: Float, drawW: Float) {
+                val s = drawW / scan.width
+                for ((box, text) in scan.lines) {
+                    val lineW = box.width * s
+                    val lineH = box.height * s
+                    if (text.isBlank() || lineW < 1f || lineH < 1f) continue
+                    scanPaint.textSize = lineH * 0.8f
+                    scanPaint.textScaleX = 1f
+                    val natural = scanPaint.measureText(text)
+                    if (natural <= 0f) continue
+                    scanPaint.textScaleX = lineW / natural
+                    canvas.save()
+                    canvas.translate(left + box.corners[0].x * s, top + box.corners[0].y * s)
+                    canvas.rotate(Math.toDegrees(box.angle().toDouble()).toFloat())
+                    canvas.drawText(text, 0f, lineH * 0.8f, scanPaint)
+                    canvas.restore()
+                }
+            }
+
+            fun addPhotoPage(file: File, caption: String?, scan: PdfScanText?) {
                 val bm = HistoryStore.thumbnail(file, maxSide = MAX_PHOTO_SIDE) ?: return
                 try {
                     val landscape = bm.width > bm.height
@@ -196,6 +235,7 @@ object PdfExporter {
                     val drawH = bm.height * scale
                     val left = MARGIN + (availW - drawW) / 2f
                     val top = topOffset + (availH - drawH) / 2f
+                    if (scan != null) drawScanText(canvas, scan, left, top, drawW)
                     canvas.drawBitmap(bm, null, RectF(left, top, left + drawW, top + drawH), bitmapPaint)
                     drawFooter(canvas, pageW, pageH, pageNumber)
                     doc.finishPage(page)
@@ -260,7 +300,7 @@ object PdfExporter {
                 PdfContentMode.PHOTO_ONLY -> {
                     pages.forEachIndexed { idx, p ->
                         p.photoFile?.takeIf { it.exists() }?.let {
-                            addPhotoPage(it, caption = if (pages.size > 1) "${idx + 1} / ${pages.size}" else null)
+                            addPhotoPage(it, caption = if (pages.size > 1) "${idx + 1} / ${pages.size}" else null, scan = p.scan)
                         }
                     }
                     // Fallback if no photo files exist
@@ -270,14 +310,14 @@ object PdfExporter {
                     if (textEdited) {
                         pages.forEachIndexed { idx, p ->
                             p.photoFile?.takeIf { it.exists() }?.let {
-                                addPhotoPage(it, caption = "사진 ${idx + 1} / ${pages.size}")
+                                addPhotoPage(it, caption = "사진 ${idx + 1} / ${pages.size}", scan = p.scan)
                             }
                         }
                         addTextPages(editedText, title = "인식된 텍스트 (편집됨)")
                     } else {
                         pages.forEachIndexed { idx, p ->
                             val label = if (pages.size > 1) "페이지 ${idx + 1} / ${pages.size}" else null
-                            p.photoFile?.takeIf { it.exists() }?.let { addPhotoPage(it, caption = label) }
+                            p.photoFile?.takeIf { it.exists() }?.let { addPhotoPage(it, caption = label, scan = p.scan) }
                             addTextPages(p.text, title = label)
                         }
                     }

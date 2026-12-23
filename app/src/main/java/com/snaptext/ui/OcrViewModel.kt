@@ -17,6 +17,7 @@ import com.snaptext.PcCode
 import com.snaptext.PcMethod
 import com.snaptext.PcSend
 import com.snaptext.PcServer
+import com.snaptext.PdfScanText
 import com.snaptext.PdfSourcePage
 import com.snaptext.ocr.MlKitOcr
 import com.snaptext.Settings
@@ -25,6 +26,7 @@ import com.snaptext.ShareHelper
 import com.snaptext.ocr.OcrLanguage
 import com.snaptext.ocr.OcrResult
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.Dispatchers
@@ -51,6 +53,8 @@ sealed interface OcrUiState {
         val reRecognizing: Boolean = false,
         /** Read with "# 태그만" on: the result opens showing only the tags. */
         val tagsOnly: Boolean = false,
+        /** The photo as taken, when [photo] is the page cut out of it. */
+        val original: Bitmap? = null,
     ) : OcrUiState
     data class BatchDone(val pages: List<PdfSourcePage>, val combinedText: String) : OcrUiState {
         val pageCount: Int get() = pages.size
@@ -195,7 +199,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
                         toast(nothingFound(done.result))
                     } else {
                         val photoFile = done.historyId?.let { HistoryStore.photoFile(getApplication(), it) }
-                        val page = PdfSourcePage(text = text, photoFile = photoFile)
+                        val page = PdfSourcePage(text = text, photoFile = photoFile, scan = PdfScanText.of(done.result))
                         var count = 0
                         _batchPages.update { list -> (list + page).also { count = it.size } }
                         toast("${count}번째 페이지 추가됨" + if (done.result.blurry) " · 사진이 흐릿해요" else "")
@@ -295,6 +299,29 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** The page was cut out wrongly: reads the whole photo instead and keeps that one in history. */
+    fun readOriginal() {
+        val current = _state.value as? OcrUiState.Done ?: return
+        val original = current.original ?: return
+        if (current.reRecognizing) return
+        _state.value = current.copy(reRecognizing = true)
+        foreground?.cancel()
+        foreground = viewModelScope.launch {
+            try {
+                val result = MlKitOcr.recognize(original, current.language, settings.value.mergeParagraphs, findTags = current.tagsOnly)
+                val id = if (result.text.isBlank()) current.historyId else current.historyId ?: history.newId()
+                if (id != null && result.text.isNotBlank()) saveToHistory(id, original, result.text)
+                _state.value = current.copy(result = result, photo = original, original = null, historyId = id, reRecognizing = false)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                Log.e(TAG, "Reading the original failed", e)
+                _state.value = current.copy(reRecognizing = false)
+                toast("다시 읽기 실패: ${e.message ?: e.javaClass.simpleName}")
+            }
+        }
+    }
+
     /** Opens a saved history photo in ResultScreen with fresh OCR boxes for box selection or re-recognition. */
     fun openHistoryInResult(item: HistoryItem) {
         _state.value = OcrUiState.Processing()
@@ -339,25 +366,45 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         auto: Boolean = false,
     ): OcrUiState.Done {
         val s = settings.value
-        val result = ocrSlots.withPermit { MlKitOcr.recognize(bitmap, s.language, s.mergeParagraphs, findTags = tagsOnly) }
+        var page: Bitmap? = null
+        val result = ocrSlots.withPermit {
+            page = if (s.straightenPage) straightened(bitmap, s.language) else null
+            MlKitOcr.recognize(page ?: bitmap, s.language, s.mergeParagraphs, findTags = tagsOnly)
+        }
+        val photo = page ?: bitmap
+        val original = bitmap.takeIf { page != null }
         // Auto capture: a shaken shot is quietly thrown away and taken again (once).
         if (auto && result.blurry && autoRetried.compareAndSet(false, true)) throw RetakeSignal()
         autoRetried.set(false)
         // Only numbers in the log: the text itself can hold account or ID numbers.
         Log.i(TAG, "OCR ${result.elapsedMs}ms boxes=${result.boxCount} size=${result.imageWidth}x${result.imageHeight} chars=${result.text.length}")
-        if (result.text.isBlank()) return OcrUiState.Done(result, bitmap, null, s.language, tagsOnly = tagsOnly)
+        if (result.text.isBlank()) return OcrUiState.Done(result, photo, null, s.language, tagsOnly = tagsOnly, original = original)
         val id = history.newId()
-        val save = viewModelScope.launch(historyIo) {
-            try {
-                runCatching { history.save(id, bitmap, result.text) }.onFailure { Log.e(TAG, "History save failed", it) }
-                _historyItems.value = history.list()
-            } finally {
-                pendingSaves.remove(id)
-            }
+        val save = saveToHistory(id, photo, result.text)
+        if (waitForSave) save.join()
+        return OcrUiState.Done(result, photo, id, s.language, tagsOnly = tagsOnly, original = original)
+    }
+
+    /** The page in [bitmap], flattened; null (read the photo as it is) when there is none or it can't be done. */
+    private suspend fun straightened(bitmap: Bitmap, lang: OcrLanguage): Bitmap? = try {
+        MlKitOcr.straightenPage(bitmap, lang)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        Log.e(TAG, "Straightening failed", e)
+        null
+    }
+
+    /** Writes a shot to history in the background; [awaitHistorySave] waits for it. */
+    private fun saveToHistory(id: Long, photo: Bitmap, text: String): Job {
+        val save = viewModelScope.launch(historyIo, start = CoroutineStart.LAZY) {
+            runCatching { history.save(id, photo, text) }.onFailure { Log.e(TAG, "History save failed", it) }
+            _historyItems.value = history.list()
         }
         pendingSaves[id] = save
-        if (waitForSave) save.join()
-        return OcrUiState.Done(result, bitmap, id, s.language, tagsOnly = tagsOnly)
+        save.invokeOnCompletion { pendingSaves.remove(id, save) }
+        save.start()
+        return save
     }
 
     private val pendingSaves = java.util.concurrent.ConcurrentHashMap<Long, Job>()

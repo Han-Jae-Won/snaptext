@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloseFullscreen
 import androidx.compose.material.icons.outlined.Crop
+import androidx.compose.material.icons.outlined.CropFree
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material.icons.outlined.Sell
@@ -97,6 +98,7 @@ import com.snaptext.HashTags
 import com.snaptext.HistoryStore
 import com.snaptext.PdfContentMode
 import com.snaptext.PdfExporter
+import com.snaptext.PdfScanText
 import com.snaptext.PdfSourcePage
 import com.snaptext.ShareHelper
 import com.snaptext.ocr.OcrLanguage
@@ -120,6 +122,7 @@ fun ResultScreen(
     geminiApiKey: String,
     onRetake: () -> Unit,
     onReRecognize: (language: OcrLanguage, tagsOnly: Boolean) -> Unit,
+    onUseOriginal: () -> Unit = {},
     onTextUsed: (String) -> Unit,
     onAwaitHistorySave: suspend () -> Unit = {},
     onSendToPc: (String) -> Unit = {},
@@ -402,6 +405,14 @@ fun ResultScreen(
                             leadingIcon = { Icon(Icons.Outlined.Language, contentDescription = null) },
                             onClick = { showMenu = false; onReRecognize(nextLang, tagsOnly) },
                         )
+                        if (s.original != null) {
+                            DropdownMenuItem(
+                                text = { Text("자르기 전 사진으로 읽기") },
+                                enabled = !s.reRecognizing,
+                                leadingIcon = { Icon(Icons.Outlined.CropFree, contentDescription = null) },
+                                onClick = { showMenu = false; onUseOriginal() },
+                            )
+                        }
                         if (pieces.isNotEmpty()) {
                             DropdownMenuItem(
                                 text = { Text(if (allSelected) "선택 해제" else "전체 선택") },
@@ -549,7 +560,7 @@ fun ResultScreen(
     if (showPdfDialog) {
         val photoFile = s.historyId?.let { HistoryStore.photoFile(context, it) }
         PdfExportDialog(
-            pages = listOf(PdfSourcePage(text = text, photoFile = photoFile)),
+            pages = listOf(PdfSourcePage(text = text, photoFile = photoFile, scan = PdfScanText.of(r))),
             editedText = text,
             textEdited = text != r.text,
             onAwaitSave = onAwaitHistorySave,
