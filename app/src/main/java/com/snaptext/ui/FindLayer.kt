@@ -160,7 +160,7 @@ fun FindLayer(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     when {
-                        words.isEmpty() -> "찾을 낱말을 적고 책장, 메뉴판, 성분표를 비춰 보세요."
+                        words.isEmpty() -> "낱말을 적고 책장이나 메뉴판을 비추세요."
                         found.isEmpty() -> "찾는 중… 천천히, 가까이 비춰 보세요."
                         else -> found.groupBy { it.word }.entries.joinToString(" · ") { (w, hits) -> "$w ${hits.size}곳" }
                     },
@@ -177,7 +177,7 @@ fun FindLayer(
                 }
             }
             Text(
-                "작거나 흐린 글자는 놓칠 수 있어요. 알레르기 성분은 꼭 직접 확인하세요.",
+                "놓치는 글자도 있어요. 알레르기 성분은 직접 확인하세요.",
                 color = OnCamera.inkSoft,
                 style = MaterialTheme.typography.bodySmall,
             )

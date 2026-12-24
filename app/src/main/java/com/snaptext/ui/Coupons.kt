@@ -213,7 +213,7 @@ internal fun CouponList(coupons: List<Coupon>, onOpen: (Coupon) -> Unit) {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(c.name.ifEmpty { "쿠폰" }, color = ink, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${c.until.label()}까지", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("${c.until.label()} 까지", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Text(Coupons.status(c, today), color = ink, style = if (live) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium)
                 }
@@ -245,7 +245,7 @@ internal fun CouponScreen(coupon: Coupon, store: CollectionStore, onClose: () ->
             QuietButton(onClick = { editing = true }) { Text("고치기") }
         }
         Text(
-            "${coupon.until.label()}까지 · ${Coupons.status(coupon, LocalDate.now())}",
+            "${coupon.until.label()} 까지 · ${Coupons.status(coupon, LocalDate.now())}",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = Space.edge),
