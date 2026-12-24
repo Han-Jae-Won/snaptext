@@ -119,17 +119,18 @@ class HandwritingModel private constructor(context: Context) {
     companion object {
         private const val TAG = "SnapText"
 
-        // Fixed revisions, so the files can't change under the checksums.
+        // Fixed revisions or a name per version, so the files can't change under the checksums.
         private const val HF = "https://huggingface.co"
         /** Finds the lines: PP-OCRv5 mobile detector (Apache-2.0). */
         private val DETECTOR = ModelFile(
             "det.onnx", "$HF/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/e6f4fa85f00e168c862bc462aebca69eef9b3d3d/inference.onnx",
             4_826_518, "a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d",
         )
-        /** Reads a line: PP-OCRv5 Korean, trained further on AI Hub handwriting (Apache-2.0). */
+        /** Reads a line: PP-OCRv5 Korean, trained on AI Hub handwriting and then on handwriting fonts (Apache-2.0, see models/README.md). */
         private val RECOGNIZER = ModelFile(
-            "rec.onnx", "$HF/Rebeccaaaaaaaa/korean-handwriting-rec/resolve/5daa70e3889a5bc4a6294ca47c584d387d00b654/inference.onnx",
-            14_791_084, "30b50029ba534c22ee34b4a250f7cd79b6a74ff1439e6487835520710fbb314b",
+            // A new name per version: the first one was exactly as big, so size alone would not tell them apart.
+            "rec-2.onnx", "https://raw.githubusercontent.com/Han-Jae-Won/snaptext/main/models/handwriting-rec-2.onnx",
+            14_791_084, "ba2fb742a580ff7698b5dfd214baed41c2d5c96b7871d966082dcabba4861182",
         )
         private val DICTIONARY = ModelFile(
             "dict.txt", "$HF/Rebeccaaaaaaaa/korean-handwriting-rec/resolve/5daa70e3889a5bc4a6294ca47c584d387d00b654/model/ppocrv5_korean_dict.txt",
