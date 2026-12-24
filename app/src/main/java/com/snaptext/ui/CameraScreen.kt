@@ -192,6 +192,7 @@ private fun CameraContent(
     val batchPages by vm.batchPages.collectAsStateWithLifecycle()
     val handwritingModel by vm.handwritingModel.collectAsStateWithLifecycle()
     val pcGuide by vm.pcGuide.collectAsStateWithLifecycle()
+    val pcSent by vm.pcSent.collectAsStateWithLifecycle()
 
     var lightMode by remember { mutableStateOf(LightMode.OFF) }
     var showExposure by remember { mutableStateOf(false) }
@@ -331,39 +332,12 @@ private fun CameraContent(
             shownCode = null
         }
     }
-    // "PC로" with no PC page open yet: the address and code stay up until closed.
-    pcGuide?.let { g ->
+    // "PC로" with no PC page open yet, or "다른 PC 연결": the address and code stay up until closed.
+    if (pcGuide) {
         AlertDialog(
             onDismissRequest = vm::dismissPcGuide,
-            title = { Text(if (g.address != null) "PC에서 이 주소를 열어 주세요" else "Wi-Fi에 연결해 주세요") },
-            text = {
-                Column {
-                    if (g.address != null) {
-                        val displayCode = com.snaptext.PcToken.display(g.code)
-                        Text("PC 브라우저 주소창에 입력:", style = MaterialTheme.typography.bodyMedium)
-                        Spacer(Modifier.height(4.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(g.address, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                            QuietButton(onClick = { ShareHelper.copyToClipboard(context, g.address, "주소를 복사했어요.") }) {
-                                Text("복사")
-                            }
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Text("코드", style = MaterialTheme.typography.bodyMedium)
-                        Spacer(Modifier.height(4.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(displayCode, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                            QuietButton(onClick = { ShareHelper.copyToClipboard(context, displayCode, "코드를 복사했어요.") }) {
-                                Text("복사")
-                            }
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Text("폰과 PC가 같은 Wi-Fi여야 해요. 보낸 글은 그 페이지에 나타나요.", style = MaterialTheme.typography.bodyMedium)
-                    } else {
-                        Text("폰과 PC를 같은 Wi-Fi에 연결한 뒤 다시 눌러 주세요.", style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-            },
+            title = { Text("PC에서 이 주소를 열어 주세요") },
+            text = { PcLinkInfo() },
             confirmButton = { QuietButton(onClick = vm::dismissPcGuide) { Text("닫기") } },
         )
     }
@@ -827,6 +801,17 @@ private fun CameraContent(
                 onCancelHandwritingDownload = vm::cancelHandwritingDownload,
                 onDeleteHandwriting = vm::deleteHandwriting,
                 onClose = { showSettings = false },
+            )
+        }
+        pcSent?.let { sent ->
+            LaunchedEffect(sent.id) {
+                kotlinx.coroutines.delay(5000)
+                vm.dismissPcSent()
+            }
+            PcSentNotice(
+                pcs = sent.pcs,
+                onAddPc = vm::showPcGuide,
+                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 72.dp),
             )
         }
         if (!settings.onboarded) Onboarding(onDone = { vm.updateSettings { it.copy(onboarded = true) } })

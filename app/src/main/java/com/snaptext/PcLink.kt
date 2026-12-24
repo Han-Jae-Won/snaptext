@@ -3,13 +3,14 @@ package com.snaptext
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.FileProvider
 import java.io.File
 import java.io.OutputStream
-import java.net.Inet4Address
+import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
@@ -44,7 +45,7 @@ object PcServer {
     @Volatile var port: Int = 0
         private set
     @Volatile private var server: ServerSocket? = null
-    @Volatile private var lastPollMs = 0L
+    private val clients = PcClients { SystemClock.elapsedRealtime() }
     @Volatile private var lastUseMs = 0L
     /** Called (on a background thread) when the server stopped itself for being idle. */
     @Volatile var onIdleStop: (() -> Unit)? = null
@@ -57,8 +58,8 @@ object PcServer {
 
     val running get() = server != null
 
-    /** True when a PC page asked for news in the last few seconds. */
-    val pcConnected get() = running && SystemClock.elapsedRealtime() - lastPollMs < 5_000
+    /** How many PCs have the page open right now (they asked for news in the last few seconds). */
+    val connectedPcs get() = if (running) clients.count() else 0
 
     @Synchronized
     fun start(): Boolean {
@@ -100,6 +101,7 @@ object PcServer {
         server = null
         port = 0
         PcInbox.clear()
+        clients.clear()
     }
 
     /** Puts a text on the PC page (the "PC로" button). */
@@ -114,19 +116,33 @@ object PcServer {
         guard.reset()
     }
 
-    /** The phone's Wi-Fi address as the PC should type it, or null when not on a network. */
-    fun address(context: Context): String? {
-        if (!running) return null
-        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return null
+    /**
+     * The addresses a PC can open right now, best one first; empty when there is no local network.
+     * Always read fresh: the phone gets a new address whenever it changes networks.
+     */
+    fun addresses(context: Context): List<PcAddress> {
+        if (!running) return emptyList()
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return emptyList()
+        val active = cm.activeNetwork
         @Suppress("DEPRECATION")
-        val wifiNetwork = cm.allNetworks.firstOrNull { net ->
-            cm.getNetworkCapabilities(net)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
+        val networks = cm.allNetworks.mapNotNull { net ->
+            val caps = cm.getNetworkCapabilities(net) ?: return@mapNotNull null
+            val props = cm.getLinkProperties(net) ?: return@mapNotNull null
+            PcNetwork(
+                iface = props.interfaceName.orEmpty(),
+                ips = props.linkAddresses.map { it.address },
+                wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+                ethernet = caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET),
+                vpn = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN),
+                active = net == active,
+            )
         }
-        val target = wifiNetwork ?: cm.activeNetwork ?: return null
-        val props = cm.getLinkProperties(target) ?: return null
-        val ip = props.linkAddresses.map { it.address }.firstOrNull { it is Inet4Address && !it.isLoopbackAddress }
-            ?: return null
-        return "http://${ip.hostAddress}:$port"
+        // The phone's own hotspot and USB tethering are not in allNetworks, only in the interface list.
+        val interfaces = runCatching {
+            NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+                .filter { it.isUp }.map { it.name to it.inetAddresses.toList() }
+        }.getOrDefault(emptyList())
+        return PcAddresses.pick(networks, interfaces, port)
     }
 
     private fun handle(client: Socket) = client.use { s ->
@@ -138,8 +154,8 @@ object PcServer {
         } ?: return
         val r = PcHttp.route(head, port, PcCode.current, guard, PAGE, System.currentTimeMillis())
         if (r.polled) {
-            lastPollMs = SystemClock.elapsedRealtime()
-            lastUseMs = lastPollMs
+            clients.seen(s.inetAddress?.hostAddress.orEmpty())
+            lastUseMs = SystemClock.elapsedRealtime()
         }
         respond(s.getOutputStream(), r.status, r.type, r.body)
     }

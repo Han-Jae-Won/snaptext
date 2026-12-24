@@ -41,6 +41,65 @@ object PcInbox {
     fun clear() = synchronized(lock) { entries.clear() }
 }
 
+/** One network the phone is on, as the system reports it. */
+data class PcNetwork(
+    val iface: String,
+    val ips: List<InetAddress>,
+    val wifi: Boolean = false,
+    val ethernet: Boolean = false,
+    val vpn: Boolean = false,
+    val active: Boolean = false,
+)
+
+/** An address to type on the PC, and which of the phone's networks it belongs to. */
+data class PcAddress(val url: String, val network: String)
+
+object PcAddresses {
+    /** Interfaces for the phone's own hotspot, USB and Bluetooth tethering. Mobile data (rmnet, ccmni) is left out. */
+    private val tetherName = Regex("(swlan|wlan|ap|softap|rndis|usb|ncm|bt-pan)[_-]?\\w*")
+
+    /**
+     * Picks what a PC can reach: Wi-Fi and wired networks (the one in use first), then tethering.
+     * A VPN also counts as Wi-Fi when it runs over Wi-Fi, but a PC can't reach the phone through its
+     * address, and that address stays the same on every network; so VPNs are skipped. So is mobile data.
+     */
+    fun pick(networks: List<PcNetwork>, interfaces: List<Pair<String, List<InetAddress>>>, port: Int): List<PcAddress> {
+        val joined = networks.filter { !it.vpn && (it.wifi || it.ethernet) }
+            .sortedWith(compareByDescending<PcNetwork> { it.active }.thenByDescending { it.wifi })
+            .flatMap { net -> net.ips.map { it to if (net.wifi) "Wi-Fi" else "유선" } }
+        val known = networks.map { it.iface }.toSet()
+        val tethered = interfaces.filter { (name, _) -> name !in known && tetherName.matches(name) }
+            .flatMap { (_, ips) -> ips.map { it to "핫스팟·테더링" } }
+        return (joined + tethered)
+            .filter { (ip, _) -> ip is Inet4Address && !ip.isLoopbackAddress && !ip.isLinkLocalAddress }
+            .map { (ip, network) -> PcAddress("http://${ip.hostAddress}:$port", network) }
+            .distinctBy { it.url }
+    }
+}
+
+/** Which PCs have the page open, told apart by address. */
+class PcClients(private val nowMs: () -> Long) {
+    private val lastSeen = HashMap<String, Long>()
+
+    @Synchronized
+    fun seen(address: String) { lastSeen[address] = nowMs() }
+
+    @Synchronized
+    fun count(): Int {
+        val now = nowMs()
+        lastSeen.values.removeAll { now - it >= CONNECTED_MS }
+        return lastSeen.size
+    }
+
+    @Synchronized
+    fun clear() = lastSeen.clear()
+
+    companion object {
+        /** The page asks every second; silent for this long means it was closed. */
+        const val CONNECTED_MS = 5_000L
+    }
+}
+
 /** The pairing code: 8 characters from a set without lookalikes (no 0/O, 1/I/L), shown as ABCD-EFGH. */
 object PcToken {
     const val LENGTH = 8

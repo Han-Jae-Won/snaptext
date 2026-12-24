@@ -139,7 +139,10 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         refreshHistory()
         PcCode.load(app)
         // The server stops itself after a while without use; the setting follows so the screen agrees.
-        PcServer.onIdleStop = { updateSettings { it.copy(pcServer = false) } }
+        PcServer.onIdleStop = {
+            updateSettings { it.copy(pcServer = false) }
+            dismissPcGuide()
+        }
         // Keep the PC page server in step with the setting.
         viewModelScope.launch {
             settings.collect {
@@ -156,10 +159,19 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** How to open the PC page (address + code), shown until the user closes it. */
-    data class PcGuide(val address: String?, val code: String)
-    private val _pcGuide = MutableStateFlow<PcGuide?>(null)
-    val pcGuide: StateFlow<PcGuide?> = _pcGuide
-    fun dismissPcGuide() { _pcGuide.value = null }
+    private val _pcGuide = MutableStateFlow(false)
+    val pcGuide: StateFlow<Boolean> = _pcGuide
+    fun showPcGuide() {
+        _pcSent.value = null
+        _pcGuide.value = true
+    }
+    fun dismissPcGuide() { _pcGuide.value = false }
+
+    /** Text just went to PCs that already have the page open. A new [id] for each send restarts the notice. */
+    data class PcSent(val id: Long, val pcs: Int)
+    private val _pcSent = MutableStateFlow<PcSent?>(null)
+    val pcSent: StateFlow<PcSent?> = _pcSent
+    fun dismissPcSent() { _pcSent.value = null }
 
     /** The result screen's "PC로" button: sends by the method picked in settings. */
     fun sendToPc(text: String) {
@@ -175,9 +187,9 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 if (!s.pcServer) updateSettings { it.copy(pcServer = true) }
                 PcServer.send(text)
-                val address = PcServer.address(app)
-                if (PcServer.pcConnected) toast("PC로 보냈어요.")
-                else _pcGuide.value = PcGuide(address, PcCode.current)
+                val pcs = PcServer.connectedPcs
+                if (pcs > 0) _pcSent.value = PcSent((_pcSent.value?.id ?: 0L) + 1, pcs)
+                else showPcGuide()
             }
             PcMethod.EMAIL -> {
                 if (s.myEmail.isBlank()) toast("설정에서 내 메일 주소를 넣어 두면 받는 사람이 자동으로 채워져요.")
