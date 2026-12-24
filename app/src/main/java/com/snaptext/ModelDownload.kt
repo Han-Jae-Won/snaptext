@@ -52,6 +52,9 @@ class ModelDownload(
             }
             done += f.bytes
         }
+        // Everything new is here, so files of an older version can go.
+        val names = files.map { it.name }
+        dir.listFiles { f -> f.name !in names }?.forEach { it.delete() }
     }
 
     private fun fetch(f: ModelFile, part: File, onProgress: (Long) -> Unit) {

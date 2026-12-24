@@ -96,6 +96,21 @@ class ModelDownloadTest {
     }
 
     @Test
+    fun aNewVersionReplacesTheOldFile() {
+        val first = ModelDownload(dir, listOf(model("a", a), model("b", b))) { Long.MAX_VALUE }
+        first.run {}
+        requests.clear()
+        val newer = b.copyOf().also { it[0] = 42 }
+        served["/b2"] = newer
+        val second = ModelDownload(dir, listOf(model("a", a), model("b2", newer))) { Long.MAX_VALUE }
+        assertFalse(second.isComplete())
+        second.run {}
+        assertTrue(second.isIntact())
+        assertEquals(listOf("/b2"), requests.toList())
+        assertEquals(setOf("a", "b2"), dir.list()!!.toSet())
+    }
+
+    @Test
     fun aFileChangedOnThePhoneIsNoticed() {
         val d = download()
         d.run {}
