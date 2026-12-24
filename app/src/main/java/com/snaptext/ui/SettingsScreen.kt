@@ -162,7 +162,13 @@ fun SettingsScreen(
                     checked = settings.pcServer,
                     onCheckedChange = { checked -> onChange { it.copy(pcServer = checked) } },
                 )
-                if (settings.pcServer) PcLinkInfo()
+                if (settings.pcServer) {
+                    PcLinkInfo(
+                        Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                            .background(MaterialTheme.colorScheme.surfaceVariant, AppShape)
+                            .padding(12.dp),
+                    )
+                }
                 if (settings.pcMethod == PcMethod.EMAIL) {
                     var email by remember { mutableStateOf(settings.myEmail) }
                     OutlinedTextField(
@@ -324,50 +330,4 @@ private fun AppPicker(onPick: (com.snaptext.ShareTarget) -> Unit, onDismiss: () 
         },
         confirmButton = { QuietButton(onClick = onDismiss) { Text("취소") } },
     )
-}
-
-/** Where to point the PC's browser, the pairing code, and whether a PC is listening right now. */
-@Composable
-private fun PcLinkInfo() {
-    val context = LocalContext.current
-    var address by remember { mutableStateOf<String?>(null) }
-    var connected by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            address = com.snaptext.PcServer.address(context)
-            connected = com.snaptext.PcServer.pcConnected
-            kotlinx.coroutines.delay(1500)
-        }
-    }
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
-            .background(MaterialTheme.colorScheme.surfaceVariant, AppShape)
-            .padding(12.dp),
-    ) {
-        val a = address
-        if (a == null) {
-            Text("Wi-Fi에 연결하면 주소가 나타나요.", style = MaterialTheme.typography.bodyMedium)
-        } else {
-            Text("PC 브라우저 주소창에 입력하세요", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(a, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                QuietButton(onClick = { ShareHelper.copyToClipboard(context, a, "주소를 복사했어요.") }) { Text("복사") }
-            }
-            var code by remember { mutableStateOf(com.snaptext.PcCode.current) }
-            val displayCode = com.snaptext.PcToken.display(code)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("코드  $displayCode", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                QuietButton(onClick = { ShareHelper.copyToClipboard(context, displayCode, "코드를 복사했어요.") }) { Text("복사") }
-                QuietButton(onClick = {
-                    com.snaptext.PcServer.newCode(context)
-                    code = com.snaptext.PcCode.current
-                }) { Text("새 코드") }
-            }
-            Text(
-                if (connected) "PC가 연결되어 있어요" else "아직 연결된 PC가 없어요 · 폰과 PC가 같은 Wi-Fi여야 해요",
-                style = MaterialTheme.typography.bodySmall,
-                color = if (connected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
 }

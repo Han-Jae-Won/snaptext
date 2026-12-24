@@ -123,4 +123,50 @@ class PcProtocolTest {
     fun jsonEscapesControlCharacters() {
         assertEquals("\"a\\\"b\\n\\u0001\\u2028\"", PcHttp.jsonString("a\"b\n\u0001\u2028"))
     }
+
+    private fun ip(text: String) = InetAddress.getByName(text)
+    private fun urls(networks: List<PcNetwork>, interfaces: List<Pair<String, List<InetAddress>>> = emptyList()) =
+        PcAddresses.pick(networks, interfaces, 8765).map { it.url }
+
+    @Test
+    fun vpnAddressIsNeverShown() {
+        val vpn = PcNetwork("tun0", listOf(ip("10.8.0.2")), wifi = true, vpn = true, active = true)
+        val wifi = PcNetwork("wlan0", listOf(ip("fe80::1"), ip("192.168.0.7")), wifi = true)
+        assertEquals(listOf("http://192.168.0.7:8765"), urls(listOf(vpn, wifi)))
+    }
+
+    @Test
+    fun networkInUseComesFirst() {
+        val old = PcNetwork("wlan0", listOf(ip("192.168.0.7")), wifi = true)
+        val current = PcNetwork("wlan1", listOf(ip("192.168.35.20")), wifi = true, active = true)
+        assertEquals(listOf("http://192.168.35.20:8765", "http://192.168.0.7:8765"), urls(listOf(old, current)))
+    }
+
+    @Test
+    fun hotspotIsShownButMobileDataIsNot() {
+        val mobile = PcNetwork("rmnet_data0", listOf(ip("10.120.3.4")), active = true)
+        val interfaces = listOf(
+            "lo" to listOf(ip("127.0.0.1")),
+            "rmnet_data0" to listOf(ip("10.120.3.4")),
+            "rmnet_data1" to listOf(ip("10.121.3.4")),
+            "tun0" to listOf(ip("10.8.0.2")),
+            "swlan0" to listOf(ip("192.168.43.1")),
+        )
+        assertEquals(listOf("http://192.168.43.1:8765"), urls(listOf(mobile), interfaces))
+        assertEquals(emptyList<String>(), urls(listOf(mobile)))
+    }
+
+    @Test
+    fun countsEachOpenPcOnceUntilItGoesQuiet() {
+        val clients = PcClients { now }
+        assertEquals(0, clients.count())
+        clients.seen("192.168.0.10")
+        clients.seen("192.168.0.10")
+        clients.seen("192.168.0.11")
+        assertEquals(2, clients.count())
+        now += 3_000
+        clients.seen("192.168.0.11")
+        now += 3_000
+        assertEquals(1, clients.count())
+    }
 }
