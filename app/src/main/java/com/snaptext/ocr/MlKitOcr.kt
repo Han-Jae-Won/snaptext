@@ -5,6 +5,7 @@ import android.os.SystemClock
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.Text
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
@@ -174,14 +175,50 @@ object MlKitOcr {
             // Cancelled meanwhile: report the cancel, not the text or an ML Kit error.
             currentCoroutineContext().ensureActive()
         }
-        return text.textBlocks.flatMap { it.lines }.mapNotNull { line ->
-            val pts = line.cornerPoints ?: return@mapNotNull null
-            if (pts.size != 4 || line.text.isBlank()) return@mapNotNull null
-            val words = line.elements.mapNotNull { e ->
-                val c = e.cornerPoints?.takeIf { it.size == 4 } ?: return@mapNotNull null
-                OcrWord(TextBox(c.map { Pt(it.x.toFloat(), it.y.toFloat()) }, e.confidence), e.text)
+        return pieces(text)
+    }
+
+    private fun pieces(text: Text): List<OcrPiece> = text.textBlocks.flatMap { it.lines }.mapNotNull { line ->
+        val pts = line.cornerPoints ?: return@mapNotNull null
+        if (pts.size != 4 || line.text.isBlank()) return@mapNotNull null
+        val words = line.elements.mapNotNull { e ->
+            val c = e.cornerPoints?.takeIf { it.size == 4 } ?: return@mapNotNull null
+            OcrWord(TextBox(c.map { Pt(it.x.toFloat(), it.y.toFloat()) }, e.confidence), e.text)
+        }
+        OcrPiece(TextBox(pts.map { Pt(it.x.toFloat(), it.y.toFloat()) }, line.confidence), line.text, words)
+    }
+
+    /**
+     * "글자 찾기": looks for [words] in one live picture, and when they are not there, once more with the picture
+     * turned, for the backs of books on a shelf. Frees [bitmap] when done; [onComplete] always comes last.
+     */
+    fun findLiveAsync(
+        bitmap: Bitmap,
+        rotationDegrees: Int,
+        words: List<String>,
+        onResult: (FindResult) -> Unit,
+        onComplete: () -> Unit,
+    ) {
+        val rotated = rotationDegrees == 90 || rotationDegrees == 270
+        val width = if (rotated) bitmap.height else bitmap.width
+        val height = if (rotated) bitmap.width else bitmap.height
+        fun end() {
+            bitmap.recycle()
+            onComplete()
+        }
+        // The Korean model reads Latin letters too.
+        korean.process(InputImage.fromBitmap(bitmap, rotationDegrees)).addOnCompleteListener { upright ->
+            val found = if (upright.isSuccessful) WordFinder.find(pieces(upright.result), words) else emptyList()
+            if (found.isNotEmpty()) {
+                onResult(FindResult(found, width, height))
+                end()
+                return@addOnCompleteListener
             }
-            OcrPiece(TextBox(pts.map { Pt(it.x.toFloat(), it.y.toFloat()) }, line.confidence), line.text, words)
+            korean.process(InputImage.fromBitmap(bitmap, (rotationDegrees + 270) % 360)).addOnCompleteListener { turned ->
+                val sideways = if (turned.isSuccessful) WordFinder.find(pieces(turned.result), words) else emptyList()
+                onResult(FindResult(sideways.map { hit -> hit.copy(corners = hit.corners.map { WordFinder.turnedBack(it, width) }) }, width, height))
+                end()
+            }
         }
     }
 

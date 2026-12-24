@@ -42,6 +42,15 @@ data class Settings(
     /** "# 태그만": results hold only the hashtags in the photo. */
     val tagsOnly: Boolean = false,
     val onboarded: Boolean = false,
+    /** How many records to keep besides the pinned ones; 0 keeps them all. Nothing is deleted before the user chose. */
+    val historyLimit: Int = 0,
+    val historyLimitChosen: Boolean = false,
+    /** Saved words of "글자 찾기". */
+    val findWords: List<String> = emptyList(),
+    val quizReminder: Boolean = false,
+    val couponReminder: Boolean = true,
+    /** The hour of the day for both reminders. */
+    val reminderHour: Int = 9,
 )
 
 val OcrLanguage.label: String
@@ -85,6 +94,12 @@ class SettingsRepository private constructor(context: Context) {
         mergeParagraphs = prefs.getBoolean("mergeParagraphs", true),
         tagsOnly = prefs.getBoolean("tagsOnly", false),
         onboarded = prefs.getBoolean("onboarded", false),
+        historyLimit = prefs.getInt("historyLimit", 0),
+        historyLimitChosen = prefs.getBoolean("historyLimitChosen", false),
+        findWords = prefs.getString("findWords", null).orEmpty().lines().filter(String::isNotBlank),
+        quizReminder = prefs.getBoolean("quizReminder", false),
+        couponReminder = prefs.getBoolean("couponReminder", true),
+        reminderHour = prefs.getInt("reminderHour", 9),
     )
 
     fun update(change: (Settings) -> Settings) {
@@ -107,6 +122,12 @@ class SettingsRepository private constructor(context: Context) {
             .putBoolean("mergeParagraphs", s.mergeParagraphs)
             .putBoolean("tagsOnly", s.tagsOnly)
             .putBoolean("onboarded", s.onboarded)
+            .putInt("historyLimit", s.historyLimit)
+            .putBoolean("historyLimitChosen", s.historyLimitChosen)
+            .putString("findWords", s.findWords.joinToString("\n"))
+            .putBoolean("quizReminder", s.quizReminder)
+            .putBoolean("couponReminder", s.couponReminder)
+            .putInt("reminderHour", s.reminderHour)
             .apply()
         _settings.value = s
     }

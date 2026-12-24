@@ -1,6 +1,8 @@
 package com.snaptext.ui
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -47,7 +50,8 @@ import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import com.snaptext.ui.theme.AppCard
 import com.snaptext.ui.theme.AppShape
-import com.snaptext.ui.theme.PrimaryButton
+import com.snaptext.ui.theme.ChoiceChip
+import com.snaptext.ui.theme.SecondaryButton
 import com.snaptext.ui.theme.Progress
 import com.snaptext.ui.theme.QuietButton
 import com.snaptext.ui.theme.ScreenSurface
@@ -56,7 +60,10 @@ import com.snaptext.ui.theme.Space
 import com.snaptext.ui.theme.fieldColors
 import com.snaptext.ui.theme.quietRadioColors
 import com.snaptext.ui.theme.quietSwitchColors
+import com.snaptext.CreateLocalDocument
 import com.snaptext.HandwritingModel
+import com.snaptext.OpenLocalDocument
+import com.snaptext.Reminders
 import com.snaptext.OutputMode
 import com.snaptext.PcMethod
 import com.snaptext.Settings
@@ -66,6 +73,7 @@ import com.snaptext.label
 import com.snaptext.ocr.OcrLanguage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.time.LocalDate
 
 @Composable
 fun SettingsScreen(
@@ -75,6 +83,12 @@ fun SettingsScreen(
     onDownloadHandwriting: () -> Unit,
     onCancelHandwritingDownload: () -> Unit,
     onDeleteHandwriting: () -> Unit,
+    /** Records that are not pinned, which a limit would count. */
+    records: Int,
+    onHistoryLimit: (Int) -> Unit,
+    backupWork: String?,
+    onSaveBackup: (Uri) -> Unit,
+    onRestoreBackup: (Uri) -> Unit,
     onClose: () -> Unit,
 ) {
     var pickApp by remember { mutableStateOf(false) }
@@ -189,6 +203,12 @@ fun SettingsScreen(
                 )
             }
 
+            Section("알림") { ReminderSettings(settings, onChange) }
+
+            Section("최근 기록 보관") { HistoryLimit(settings, records, onHistoryLimit) }
+
+            Section("백업") { BackupRows(backupWork, onSaveBackup, onRestoreBackup) }
+
             Section("화면 테마") {
                 ThemeMode.entries.forEach { t ->
                     Choice(t.label, null, settings.theme == t) { onChange { it.copy(theme = t) } }
@@ -205,6 +225,98 @@ fun SettingsScreen(
         },
         onDismiss = { pickApp = false },
     )
+}
+
+@Composable
+private fun ReminderSettings(settings: Settings, onChange: ((Settings) -> Settings) -> Unit) {
+    val context = LocalContext.current
+    val ask = rememberNotificationAsk()
+    fun set(change: (Settings) -> Settings) {
+        onChange(change)
+        Reminders.schedule(context)
+    }
+    ToggleRow(
+        title = "퀴즈 복습 알림",
+        subtitle = "다시 풀 카드가 있는 날 알려 줘요",
+        checked = settings.quizReminder,
+        onCheckedChange = { on -> set { it.copy(quizReminder = on) }; if (on) ask() },
+    )
+    ToggleRow(
+        title = "쿠폰 기한 알림",
+        subtitle = "끝나기 7일 전, 하루 전, 마지막 날에 알려 줘요",
+        checked = settings.couponReminder,
+        onCheckedChange = { on -> set { it.copy(couponReminder = on) }; if (on) ask() },
+    )
+    if (settings.quizReminder || settings.couponReminder) {
+        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Reminders.HOURS.forEach { (hour, label) ->
+                ChoiceChip(selected = settings.reminderHour == hour, onClick = { set { it.copy(reminderHour = hour) } }, label = { Text(label) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryLimit(settings: Settings, records: Int, onLimit: (Int) -> Unit) {
+    // Choosing fewer than there are deletes some, so that is asked first.
+    var confirm by remember { mutableStateOf<Int?>(null) }
+    listOf(0 to "모두 두기", 200 to "최근 200개", 500 to "최근 500개", 1000 to "최근 1,000개").forEach { (limit, label) ->
+        Choice(label, null, settings.historyLimit == limit) {
+            if (limit in 1..<records) confirm = limit else onLimit(limit)
+        }
+    }
+    Text(
+        "개수를 정하면 오래된 기록부터 지워져요. 고정한 기록은 세지 않고, 지우지도 않아요. 지금 ${records}개 있어요.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+    )
+    confirm?.let { limit ->
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = { Text("오래된 기록 ${records - limit}개를 지울까요?") },
+            text = { Text("지운 기록은 되돌릴 수 없어요. 남기고 싶은 기록은 먼저 고정하세요.") },
+            confirmButton = { QuietButton(onClick = { confirm = null; onLimit(limit) }) { Text("지우기") } },
+            dismissButton = { QuietButton(onClick = { confirm = null }) { Text("취소") } },
+        )
+    }
+}
+
+@Composable
+private fun BackupRows(work: String?, onSave: (Uri) -> Unit, onRestore: (Uri) -> Unit) {
+    val save = rememberLauncherForActivityResult(remember { CreateLocalDocument("application/zip") }) { if (it != null) onSave(it) }
+    val open = rememberLauncherForActivityResult(OpenLocalDocument()) { if (it != null) onRestore(it) }
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text(
+            "최근 기록과 모음을 파일 하나에 담아요. 폰을 바꾸면 이 파일을 새 폰으로 옮겨 불러오세요. 이미 있는 것은 그대로 두고 없는 것만 더해요.",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Text(
+            "사진과 글이 그대로 들어 있으니 안전한 곳에 두세요.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
+        )
+        if (work != null) {
+            Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Progress()
+                Spacer(Modifier.width(12.dp))
+                Text(work, style = MaterialTheme.typography.bodyMedium)
+            }
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SecondaryButton(
+                    onClick = { save.launch("SnapText_백업_${LocalDate.now().toString().replace("-", "")}.zip") },
+                    modifier = Modifier.weight(1f),
+                ) { Text("백업하기") }
+                // Some file apps don't know the type of a zip file that was copied over.
+                SecondaryButton(
+                    onClick = { open.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) },
+                    modifier = Modifier.weight(1f),
+                ) { Text("불러오기") }
+            }
+        }
+    }
 }
 
 /** The handwriting model: not downloaded, on its way, or on the phone. */

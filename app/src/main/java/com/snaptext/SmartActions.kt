@@ -48,14 +48,16 @@ object SmartActions {
     private val titleRegex = Regex("""(대표|이사|부장|차장|과장|대리|팀장|실장|매니저|사원|주임|선임|책임|수석|원장|교수|manager|director|ceo|cto|engineer|designer)""", RegexOption.IGNORE_CASE)
     private val nameLineRegex = Regex("""^([가-힣]{2,4})(?:\s+(?:대표|이사|부장|차장|과장|대리|팀장|실장|매니저|사원|주임|선임|책임|수석|원장|교수))?$""")
 
-    fun extract(text: String, maxItems: Int = 8, today: LocalDate = LocalDate.now()): List<SmartAction> {
+    fun extract(text: String, maxItems: Int = 12, today: LocalDate = LocalDate.now()): List<SmartAction> {
         if (text.isBlank()) return emptyList()
         val found = mutableListOf<SmartAction>()
         val seen = HashSet<String>()
 
         fun add(action: SmartAction) {
             if (found.size >= maxItems) return
-            val key = "${action.type.name}:${action.value.lowercase()}"
+            // Two things on one day are two events; the same event printed twice is one.
+            val title = if (action.type == SmartActionType.EVENT) action.extras["title"].orEmpty() else ""
+            val key = "${action.type.name}:${action.value.lowercase()}:$title"
             if (seen.add(key)) found += action
         }
         fun add(type: SmartActionType, raw: String, display: String = raw) = add(SmartAction(type, raw, display))
@@ -96,7 +98,7 @@ object SmartActions {
         }
 
         wifi(text)?.let(::add)
-        event(text, today)?.let(::add)
+        events(text, today).forEach(::add)
         addressRegex.find(text)?.let { m ->
             val addr = m.value.trim().replace(Regex("""\s+"""), " ")
             add(SmartActionType.ADDRESS, addr, "지도 · ${addr.take(16)}")
@@ -137,39 +139,100 @@ object SmartActions {
         return SmartAction(SmartActionType.WIFI, ssid ?: pass, "Wi-Fi 연결" + (ssid?.let { " · ${it.take(12)}" } ?: ""), extras)
     }
 
-    /** The first date in the text (with a time if there is one), as a calendar event. */
-    private fun event(text: String, today: LocalDate): SmartAction? {
-        val full = fullDateRegex.find(text)
-        val md = if (full == null) monthDayRegex.find(text) else null
-        val (y, mo, d, at) = when {
-            full != null -> listOf(full.groupValues[1].toInt(), full.groupValues[2].toInt(), full.groupValues[3].toInt(), full.range.last)
-            md != null -> listOf(today.year, md.groupValues[1].toInt(), md.groupValues[2].toInt(), md.range.last)
-            else -> return null
+    private class Day(val date: LocalDate, val from: Int, val to: Int)
+
+    // "(화)" or " 화요일" right after a date.
+    private val weekdayRegex = Regex("""^\s*(?:\(\s*([월화수목금토일])\s*(?:요일)?\s*\)|([월화수목금토일])요일)""")
+    private const val WEEKDAYS = "월화수목금토일"
+    private val rangeRegex = Regex("""^\s*(?:\(\s*[월화수목금토일]\s*(?:요일)?\s*\)|[월화수목금토일]요일)?\s*(?:부터|[~∼〜～–-])\s*$""")
+    private val timeWords = Regex("""(?:일\s*시|일\s*자|날\s*짜|기\s*간|시\s*간)\s*[:：]|\(\s*[월화수목금토일]\s*(?:요일)?\s*\)|[월화수목금토일]요일|까지|부터""")
+
+    /**
+     * A date without a year ("1월 5일") is this year's, unless that is long past: then the next one is meant.
+     * A weekday next to it ([after] is the text following the date) settles the year.
+     */
+    internal fun withYear(month: Int, day: Int, after: String, today: LocalDate): LocalDate? {
+        val years = listOf(today.year, today.year + 1, today.year - 1)
+        fun on(y: Int) = runCatching { LocalDate.of(y, month, day) }.getOrNull()
+        val m = weekdayRegex.find(after)
+        if (m != null) {
+            val weekday = WEEKDAYS.indexOf(m.groupValues[1].ifEmpty { m.groupValues[2] }) + 1
+            years.mapNotNull(::on).firstOrNull { it.dayOfWeek.value == weekday }?.let { return it }
         }
-        val date = runCatching { LocalDate.of(y, mo, d) }.getOrNull() ?: return null
-        // Look for a time on the same line, after the date.
-        val rest = text.substring(at + 1).lineSequence().firstOrNull().orEmpty()
-        var hour: Int? = null
-        var minute = 0
-        clockRegex.find(rest)?.let {
-            hour = it.groupValues[1].toInt()
-            minute = it.groupValues[2].toInt()
-        } ?: hourRegex.find(rest)?.let {
-            var h = it.groupValues[2].toInt()
-            val pm = it.groupValues[1] in setOf("오후", "저녁", "밤")
-            if (pm && h < 12) h += 12
-            if (h in 0..23) {
-                hour = h
-                minute = it.groupValues[3].toIntOrNull() ?: if (it.groupValues[4].isNotEmpty()) 30 else 0
+        // 29 February may exist only in one of them.
+        return on(today.year)?.takeIf { it >= today.minusDays(LONG_PAST_DAYS) } ?: on(today.year + 1) ?: on(today.year)
+    }
+
+    private const val LONG_PAST_DAYS = 90L
+    private const val MAX_EVENTS = 5
+
+    /** Every date in the text, in order. */
+    private fun days(text: String, today: LocalDate): List<Day> {
+        val full = fullDateRegex.findAll(text).toList()
+        val short = monthDayRegex.findAll(text).filter { m -> full.none { m.range.first in it.range } }
+        return (
+            full.mapNotNull { m ->
+                val (y, mo, d) = m.destructured
+                runCatching { LocalDate.of(y.toInt(), mo.toInt(), d.toInt()) }.getOrNull()?.let { Day(it, m.range.first, m.range.last + 1) }
+            } + short.mapNotNull { m ->
+                val (mo, d) = m.destructured
+                withYear(mo.toInt(), d.toInt(), text.substring(m.range.last + 1).lineSequence().first(), today)
+                    ?.let { Day(it, m.range.first, m.range.last + 1) }
             }
+            ).sortedBy { it.from }
+    }
+
+    /** The dates in the text (each with its time and end day, if there are any) as calendar events. */
+    private fun events(text: String, today: LocalDate): List<SmartAction> {
+        val days = days(text, today)
+        val docTitle = text.lines().map { it.trim() }.firstOrNull { it.isNotEmpty() }?.take(40).orEmpty()
+        class Found(val day: Day, val last: Day?, val time: String?)
+        val found = ArrayList<Found>()
+        var i = 0
+        while (i < days.size) {
+            val day = days[i]
+            // "1월 5일 ~ 1월 7일" is one event.
+            val last = days.getOrNull(i + 1)?.takeIf { it.date > day.date && rangeRegex.matches(text.substring(day.to, it.from)) }
+            val from = (last ?: day).to
+            i += if (last == null) 1 else 2
+            // Look for a time on the same line, after the date and before the next one.
+            val rest = text.substring(from, days.getOrNull(i)?.from ?: text.length).lineSequence().first()
+            found += Found(day, last, if (last == null) time(rest) else null)
         }
-        val title = text.lines().map { it.trim() }.firstOrNull { it.isNotEmpty() }?.take(40).orEmpty()
-        val extras = buildMap {
-            put("date", date.toString())
-            hour?.let { put("time", "%02d:%02d".format(it, minute)) }
-            put("title", title)
+        // What is over needs no reminder, unless there is nothing else.
+        val shown = found.filter { (it.last ?: it.day).date >= today }.ifEmpty { found.take(1) }.take(MAX_EVENTS)
+        return shown.map { f ->
+            val own = if (shown.size > 1) ownTitle(text, f.day) else null
+            val date = f.day.date
+            val extras = buildMap {
+                put("date", date.toString())
+                f.last?.let { put("end", it.date.toString()) }
+                f.time?.let { put("time", it) }
+                put("title", own ?: docTitle)
+            }
+            val label = "일정 · " + (if (date.year != today.year) "${date.year}년 " else "") + "${date.monthValue}월 ${date.dayOfMonth}일" +
+                (f.last?.let { " ~ ${it.date.monthValue}월 ${it.date.dayOfMonth}일" } ?: "") +
+                (f.time?.let { " $it" } ?: "") + (own?.let { " ${it.take(12)}" } ?: "")
+            SmartAction(SmartActionType.EVENT, date.toString() + (f.time?.let { "T$it" } ?: ""), label, extras)
         }
-        val label = "일정 · ${date.monthValue}월 ${date.dayOfMonth}일" + (hour?.let { " %02d:%02d".format(it, minute) } ?: "")
-        return SmartAction(SmartActionType.EVENT, date.toString() + (extras["time"]?.let { "T$it" } ?: ""), label, extras)
+    }
+
+    /** With several dates, what the line of [day] says about it: "1월 5일 개학식" is 개학식. */
+    private fun ownTitle(text: String, day: Day): String? {
+        val start = text.lastIndexOf('\n', day.from) + 1
+        val line = text.substring(start, text.indexOf('\n', day.to).let { if (it < 0) text.length else it })
+        return line.replace(fullDateRegex, " ").replace(monthDayRegex, " ").replace(timeWords, " ").replace(clockRegex, " ").replace(hourRegex, " ")
+            .replace(Regex("""\s+"""), " ").trim { !it.isLetterOrDigit() && it !in "()[]" }
+            .take(40).takeIf { t -> t.count(Char::isLetter) >= 2 }
+    }
+
+    private fun time(rest: String): String? {
+        clockRegex.find(rest)?.let { return "%02d:%s".format(it.groupValues[1].toInt(), it.groupValues[2]) }
+        val m = hourRegex.find(rest) ?: return null
+        var h = m.groupValues[2].toInt()
+        if (m.groupValues[1] in setOf("오후", "저녁", "밤") && h < 12) h += 12
+        if (m.groupValues[1] == "오전" && h == 12) h = 0
+        val minute = m.groupValues[3].toIntOrNull() ?: if (m.groupValues[4].isNotEmpty()) 30 else 0
+        return if (h in 0..23 && minute in 0..59) "%02d:%02d".format(h, minute) else null
     }
 }

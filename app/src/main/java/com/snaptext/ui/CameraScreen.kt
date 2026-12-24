@@ -72,6 +72,7 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.QrCode2
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
@@ -127,6 +128,7 @@ import com.snaptext.LaunchAction
 import com.snaptext.OpenLocalDocument
 import com.snaptext.OutputMode
 import com.snaptext.ShutterKey
+import com.snaptext.ocr.FindResult
 import com.snaptext.ocr.LiveCode
 import com.snaptext.ocr.LiveScanResult
 import com.snaptext.ShareHelper
@@ -163,7 +165,9 @@ fun CameraScreen(vm: OcrViewModel = viewModel()) {
     }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hasPermission = it }
     LaunchedEffect(Unit) {
-        val skippingCamera = IncomingFile.uri.value != null || LaunchAction.pending.value == LaunchAction.ACTION_OPEN_GALLERY
+        val skippingCamera = IncomingFile.uri.value != null || LaunchAction.pending.value in setOf(
+            LaunchAction.ACTION_OPEN_GALLERY, LaunchAction.ACTION_QUOTES, LaunchAction.ACTION_QUIZ, LaunchAction.ACTION_COUPONS,
+        )
         if (!hasPermission && !skippingCamera) launcher.launch(Manifest.permission.CAMERA)
     }
 
@@ -192,6 +196,7 @@ private fun CameraContent(
     val batchPages by vm.batchPages.collectAsStateWithLifecycle()
     val handwritingModel by vm.handwritingModel.collectAsStateWithLifecycle()
     val pcGuide by vm.pcGuide.collectAsStateWithLifecycle()
+    val backupWork by vm.backupWork.collectAsStateWithLifecycle()
     val pcSent by vm.pcSent.collectAsStateWithLifecycle()
 
     var lightMode by remember { mutableStateOf(LightMode.OFF) }
@@ -201,6 +206,11 @@ private fun CameraContent(
     var liveScan by remember { mutableStateOf<LiveScanResult?>(null) }
     var showHistory by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var finding by remember { mutableStateOf(false) }
+    var findWords by remember { mutableStateOf(emptyList<String>()) }
+    var findResult by remember { mutableStateOf<FindResult?>(null) }
+    // "모음" opened from the widget or a reminder, over whatever is on screen.
+    var shelf by remember { mutableStateOf<Shelf?>(null) }
     var cameraController by remember { mutableStateOf<LifecycleCameraController?>(null) }
 
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -218,6 +228,8 @@ private fun CameraContent(
             IncomingFile.uri.value = null
             showHistory = false
             showSettings = false
+            finding = false
+            shelf = null
             vm.processUri(uri)
         }
     }
@@ -227,15 +239,25 @@ private fun CameraContent(
     LaunchedEffect(launchAction) {
         launchAction?.let { action ->
             LaunchAction.pending.value = null
+            val opened = when (action) {
+                LaunchAction.ACTION_QUOTES -> Shelf.QUOTES
+                LaunchAction.ACTION_QUIZ -> Shelf.QUIZ
+                LaunchAction.ACTION_COUPONS -> Shelf.COUPON
+                else -> null
+            }
+            shelf = opened
+            // A result being worked on stays underneath.
+            if (opened != null) return@LaunchedEffect
             showHistory = false
             showSettings = false
+            finding = action == LaunchAction.ACTION_FIND
             vm.reset()
             when (action) {
                 LaunchAction.ACTION_OPEN_GALLERY ->
                     pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 LaunchAction.ACTION_QUICK_COPY ->
                     vm.updateSettings { it.copy(output = OutputMode.AUTO_COPY) }
-                LaunchAction.ACTION_SCAN -> Unit
+                LaunchAction.ACTION_SCAN, LaunchAction.ACTION_FIND -> Unit
             }
         }
     }
@@ -243,15 +265,20 @@ private fun CameraContent(
     val mainExecutor = remember(context) { ContextCompat.getMainExecutor(context) }
     val captureExecutor = remember { Dispatchers.Default.asExecutor() }
     val busy = state is OcrUiState.Processing
-    val cameraVisible = hasPermission && state is OcrUiState.Idle && !showHistory && !showSettings && settings.onboarded
+    val cameraFree = hasPermission && state is OcrUiState.Idle && !showHistory && !showSettings && shelf == null && settings.onboarded
+    val findActive = cameraFree && finding
+    val cameraVisible = cameraFree && !finding
     val liveScanActive = cameraVisible && (settings.livePreview || settings.autoCapture) && (batchMode || settings.output != OutputMode.PHOTO_SHARE)
 
     LaunchedEffect(liveScanActive) {
         if (!liveScanActive) liveScan = null
     }
+    LaunchedEffect(findActive) {
+        if (!findActive) findResult = null
+    }
 
     val surfaceIsLight = MaterialTheme.colorScheme.surface.luminance() > 0.5f
-    val overSurface = state is OcrUiState.Done || state is OcrUiState.BatchDone || showHistory || showSettings
+    val overSurface = state is OcrUiState.Done || state is OcrUiState.BatchDone || showHistory || showSettings || shelf != null
     SystemBarIcons(darkIcons = surfaceIsLight && overSurface)
 
     val currentMode = if (batchMode) CaptureMode.BATCH else when (settings.output) {
@@ -442,7 +469,7 @@ private fun CameraContent(
         if (hasPermission) {
             CameraPreviewLayer(
                 lightMode = lightMode,
-                torchAllowed = cameraVisible,
+                torchAllowed = cameraFree,
                 exposureIndex = exposureIndex,
                 liveScanActive = liveScanActive,
                 liveScanIntervalMs = if (settings.autoCapture) LIVE_SCAN_INTERVAL_AUTO_MS else LIVE_SCAN_INTERVAL_PREVIEW_MS,
@@ -450,6 +477,8 @@ private fun CameraContent(
                 findPage = settings.straightenPage,
                 liveScan = liveScan,
                 onLiveScan = { liveScan = it },
+                findWords = if (findActive) findWords else null,
+                onFound = { findResult = it },
                 onExposureRangeChanged = { range ->
                     exposureRange = range
                     if (range != null) exposureIndex = exposureIndex.coerceIn(range.lower, range.upper)
@@ -467,8 +496,20 @@ private fun CameraContent(
             }
         }
 
+        if (findActive) {
+            FindLayer(
+                result = findResult,
+                saved = settings.findWords,
+                onSaved = { words -> vm.updateSettings { it.copy(findWords = words) } },
+                onWords = { findWords = it; findResult = null },
+                torchOn = lightMode == LightMode.TORCH,
+                onTorch = { lightMode = if (lightMode == LightMode.TORCH) LightMode.OFF else LightMode.TORCH },
+                onClose = { finding = false },
+            )
+        }
+
         // Top bar: a small title, then the quiet actions
-        Column(
+        if (!findActive) Column(
             Modifier.fillMaxWidth().background(OnCamera.shade).statusBarsPadding()
                 .padding(start = Space.edge, end = 8.dp, top = 4.dp, bottom = 4.dp),
         ) {
@@ -545,6 +586,13 @@ private fun CameraContent(
             }
         }
 
+        // Under the top bar, away from the shutter: looking for words is something else than taking a photo.
+        if (hasPermission && !finding) {
+            Box(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 68.dp, end = 12.dp)) {
+                if (!showExposure) SideButton(Icons.Outlined.Search, "글자 찾기", onClick = { finding = true })
+            }
+        }
+
         // Status pill: background OCR progress, a QR code to open, or live preview line count
         val liveCount = liveScan?.boxes?.size ?: 0
         val liveCode = shownCode
@@ -592,7 +640,7 @@ private fun CameraContent(
         }
 
         // Multi-page batch bar above shutter
-        if (batchPages.isNotEmpty()) {
+        if (batchPages.isNotEmpty() && !findActive) {
             Row(
                 Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 220.dp)
                     .background(OnCamera.shade, AppShape)
@@ -614,7 +662,7 @@ private fun CameraContent(
         }
 
         // Capture modes, swipe or tap to change (like a camera app's mode strip)
-        if (hasPermission) {
+        if (hasPermission && !findActive) {
             ModeTabs(
                 current = currentMode,
                 appLabel = settings.targetLabel,
@@ -635,7 +683,7 @@ private fun CameraContent(
         }
 
         // Shutter
-        if (hasPermission) {
+        if (hasPermission && !findActive) {
             val source = remember { MutableInteractionSource() }
             Box(
                 Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 32.dp)
@@ -655,7 +703,7 @@ private fun CameraContent(
             )
         }
         // Gallery (left) and flash (right) beside the shutter
-        Row(
+        if (!findActive) Row(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding()
                 .padding(start = 32.dp, end = 32.dp, bottom = 44.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -785,6 +833,7 @@ private fun CameraContent(
             HistoryScreen(
                 vm = vm,
                 items = historyItems,
+                askLimit = !settings.historyLimitChosen,
                 onReopen = { item ->
                     showHistory = false
                     vm.openHistoryInResult(item)
@@ -800,9 +849,15 @@ private fun CameraContent(
                 onDownloadHandwriting = vm::downloadHandwriting,
                 onCancelHandwritingDownload = vm::cancelHandwritingDownload,
                 onDeleteHandwriting = vm::deleteHandwriting,
+                records = historyItems.count { !it.pinned },
+                onHistoryLimit = vm::setHistoryLimit,
+                backupWork = backupWork,
+                onSaveBackup = vm::saveBackup,
+                onRestoreBackup = vm::restoreBackup,
                 onClose = { showSettings = false },
             )
         }
+        shelf?.let { CollectionScreen(start = it, onClose = { shelf = null }) }
         pcSent?.let { sent ->
             LaunchedEffect(sent.id) {
                 kotlinx.coroutines.delay(5000)
@@ -838,6 +893,9 @@ private fun CameraPreviewLayer(
     findPage: Boolean,
     liveScan: LiveScanResult?,
     onLiveScan: (LiveScanResult?) -> Unit,
+    /** Words to look for in the live picture, or null when "글자 찾기" is closed. */
+    findWords: List<String>?,
+    onFound: (FindResult) -> Unit,
     onExposureRangeChanged: (Range<Int>?) -> Unit,
     onControllerChanged: (LifecycleCameraController?) -> Unit,
 ) {
@@ -852,6 +910,8 @@ private fun CameraPreviewLayer(
     val latestFindPage by rememberUpdatedState(findPage)
     val latestIntervalMs by rememberUpdatedState(liveScanIntervalMs)
     val latestOnLiveScan by rememberUpdatedState(onLiveScan)
+    val latestFindWords by rememberUpdatedState(findWords)
+    val latestOnFound by rememberUpdatedState(onFound)
     val latestOnExposureRange by rememberUpdatedState(onExposureRangeChanged)
     val latestTorchOn by rememberUpdatedState(torchAllowed && lightMode == LightMode.TORCH)
 
@@ -946,6 +1006,48 @@ private fun CameraPreviewLayer(
                 )
             }
             onDispose { controller.clearImageAnalysisAnalyzer() }
+        }
+    }
+
+    val searching = findWords != null
+    DisposableEffect(controller, searching) {
+        if (!searching) {
+            onDispose {}
+        } else {
+            // Words on a shelf or a label are small, so more detail than the live outlines need.
+            val before = controller.imageAnalysisResolutionSelector
+            controller.imageAnalysisResolutionSelector = ResolutionSelector.Builder()
+                .setResolutionStrategy(ResolutionStrategy(Size(1440, 1080), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
+                .build()
+            val busy = AtomicBoolean(false)
+            controller.setImageAnalysisAnalyzer(analysisExecutor) { image ->
+                val words = latestFindWords.orEmpty()
+                if (words.isEmpty() || !busy.compareAndSet(false, true)) {
+                    image.close()
+                    return@setImageAnalysisAnalyzer
+                }
+                val rotation = image.imageInfo.rotationDegrees
+                val bm = try {
+                    image.toBitmap()
+                } catch (_: Throwable) {
+                    busy.set(false)
+                    return@setImageAnalysisAnalyzer
+                } finally {
+                    image.close()
+                }
+                MlKitOcr.findLiveAsync(
+                    bitmap = bm,
+                    rotationDegrees = rotation,
+                    words = words,
+                    // Not when another word was typed meanwhile.
+                    onResult = { found -> mainExecutor.execute { if (words == latestFindWords) latestOnFound(found) } },
+                    onComplete = { busy.set(false) },
+                )
+            }
+            onDispose {
+                controller.clearImageAnalysisAnalyzer()
+                controller.imageAnalysisResolutionSelector = before
+            }
         }
     }
 

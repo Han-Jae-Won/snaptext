@@ -60,6 +60,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.snaptext.ui.theme.AppCard
 import com.snaptext.ui.theme.AppShape
 import com.snaptext.ui.theme.ButtonLabel
 import com.snaptext.ui.theme.PrimaryButton
@@ -83,6 +84,7 @@ import java.util.Date
 fun HistoryScreen(
     vm: OcrViewModel,
     items: List<HistoryItem>,
+    askLimit: Boolean,
     onReopen: (HistoryItem) -> Unit,
     onClose: () -> Unit,
 ) {
@@ -174,6 +176,9 @@ fun HistoryScreen(
             contentPadding = PaddingValues(horizontal = Space.edge, vertical = Space.item),
             verticalArrangement = Arrangement.spacedBy(Space.item),
         ) {
+            if (askLimit && !picking && query.isBlank() && items.count { !it.pinned } > HistoryStore.ASK_FROM) {
+                item(key = "limit") { LimitCard(items.count { !it.pinned }, onChoose = vm::setHistoryLimit) }
+            }
             items(shown, key = { it.id }) { item ->
                 val isPicked = item.id in picked
                 fun togglePick() {
@@ -213,6 +218,25 @@ fun HistoryScreen(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+/** Asked once, when there are many records. Until then nothing is deleted. */
+@Composable
+private fun LimitCard(count: Int, onChoose: (Int) -> Unit) {
+    AppCard {
+        Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 16.dp, bottom = 4.dp)) {
+            Text("기록이 ${count}개예요", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "모두 둘까요, 최근 ${HistoryStore.ASK_FROM}개만 두고 오래된 것부터 지울까요? 고정한 기록은 지우지 않아요. 나중에 설정에서 바꿀 수 있어요.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row {
+                QuietButton(onClick = { onChoose(0) }) { Text("모두 두기") }
+                QuietButton(onClick = { onChoose(HistoryStore.ASK_FROM) }) { Text("오래된 ${count - HistoryStore.ASK_FROM}개 지우기") }
             }
         }
     }
