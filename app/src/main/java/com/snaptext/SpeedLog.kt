@@ -62,7 +62,7 @@ class SpeedSummary(
     val slowest: Long,
     /** Shots within [SpeedLog.GOAL_MS]. */
     val inGoal: Int,
-    /** The average per stage; stages that never took time are left out. */
+    /** The average per stage; stages too short to notice are left out. */
     val stages: List<Pair<ShotStage, Long>>,
     val typicalUse: Long?,
 )
@@ -113,7 +113,7 @@ class SpeedLog private constructor(context: Context) {
                 typical = median(shots.map { it.total }),
                 slowest = shots.maxOf { it.total },
                 inGoal = shots.count { it.total <= GOAL_MS },
-                stages = ShotStage.entries.map { s -> s to shots.sumOf { it.stages[s.ordinal] } / shots.size }.filter { it.second > 0 },
+                stages = ShotStage.entries.map { s -> s to shots.sumOf { it.stages[s.ordinal] } / shots.size }.filter { it.second >= 10 },
                 typicalUse = shots.mapNotNull { it.usedAfter }.takeIf { it.isNotEmpty() }?.let(::median),
             )
         }

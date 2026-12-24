@@ -37,8 +37,8 @@ internal object PageStraightener {
         return PageDetector.find(lum, outW, outH)?.scaled(src.width.toFloat() / w)
     }
 
-    /** Cuts [quad] out of [src] and stretches it into an upright rectangle. Null when [wanted] turns false on the way. */
-    fun flatten(src: Bitmap, quad: PageQuad, wanted: () -> Boolean = { true }): Bitmap? {
+    /** Cuts [quad] out of [src] and stretches it into an upright rectangle. */
+    fun flatten(src: Bitmap, quad: PageQuad): Bitmap {
         val (tl, tr, br, bl) = quad.corners
         var w = max(dist(tl, tr), dist(bl, br))
         var h = max(dist(tl, bl), dist(tr, br))
@@ -61,12 +61,8 @@ internal object PageStraightener {
         val rows = (out.height + TILE - 1) / TILE
         // Drawing with a perspective matrix on a Canvas takes most of the time of a text read, so the pixels
         // are moved by hand: small tiles keep the memory low and let every core help.
-        IntStream.range(0, cols * rows).parallel().forEach { i ->
-            if (wanted()) copyTile(src, out, k, i % cols * TILE, i / cols * TILE)
-        }
-        if (wanted()) return out
-        out.recycle()
-        return null
+        IntStream.range(0, cols * rows).parallel().forEach { i -> copyTile(src, out, k, i % cols * TILE, i / cols * TILE) }
+        return out
     }
 
     /** Fills one tile of [out]; [k] maps its pixels back to [src]. Blends the four nearest pixels. */
