@@ -17,22 +17,10 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.CollectionsBookmark
 import androidx.compose.material.icons.automirrored.outlined.Label
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.PushPin
-import androidx.compose.material.icons.outlined.SaveAlt
-import androidx.compose.material.icons.outlined.Sell
-import androidx.compose.material.icons.outlined.Stop
-import androidx.compose.material.icons.outlined.TableChart
-import androidx.compose.material.icons.outlined.Tag
-import androidx.compose.material.icons.outlined.Translate
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -50,7 +38,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,13 +47,13 @@ import com.snaptext.HistoryItem
 import com.snaptext.HistoryStore
 import com.snaptext.PdfSourcePage
 import com.snaptext.ShareHelper
+import com.snaptext.Tool
 import com.snaptext.ocr.joinLinesAsTable
 import com.snaptext.ui.theme.AppShape
 import com.snaptext.ui.theme.ButtonLabel
 import com.snaptext.ui.theme.OnCamera
 import com.snaptext.ui.theme.PrimaryButton
 import com.snaptext.ui.theme.QuietButton
-import com.snaptext.ui.theme.QuietMenu
 import com.snaptext.ui.theme.ReadingText
 import com.snaptext.ui.theme.ScreenSurface
 import com.snaptext.ui.theme.SecondaryButton
@@ -114,7 +101,6 @@ internal fun HistoryDetail(
     var tool by remember { mutableStateOf<HistoryTool?>(null) }
     var extra by remember { mutableStateOf<Extra?>(null) }
     var pages by remember { mutableStateOf<List<PdfSourcePage>?>(null) }
-    var showMenu by remember { mutableStateOf(false) }
     var chatOpen by remember { mutableStateOf(false) }
     var working by remember { mutableStateOf(false) }
     val chat = rememberChatSession(item.id)
@@ -211,46 +197,31 @@ internal fun HistoryDetail(
                 )
                 // Only the first page of a PDF is kept, and pages read together share one text: reading one again would lose the others.
                 if (item.pages == 1) QuietButton(onClick = onReopen) { Text("다시 읽기") }
-                Box {
-                    IconButton(onClick = { showMenu = true }) { Icon(Icons.Outlined.MoreHoriz, contentDescription = "더 보기") }
-                    QuietMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                        @Composable
-                        fun Entry(icon: ImageVector, label: String, enabled: Boolean = true, onClick: () -> Unit) = DropdownMenuItem(
-                            text = { Text(label) },
-                            enabled = enabled,
-                            leadingIcon = { Icon(icon, contentDescription = null) },
-                            onClick = { showMenu = false; onClick() },
-                        )
-                        val hasText = text.isNotBlank()
-                        val ready = photo != null && !working
-                        Entry(Icons.Outlined.TableChart, "표로 복사 (엑셀용)", ready) { photo?.let(::copyTable) }
-                        Entry(Icons.Outlined.Tag, "# 태그만 뽑기", hasText) {
+                val hasText = text.isNotBlank()
+                val ready = photo != null && !working
+                ToolMenu(
+                    items = listOf(
+                        ToolItem(Tool.TRANSLATE, hasText) { tool = HistoryTool.TRANSLATE },
+                        ToolItem(Tool.SPEAK, hasText, if (speaker.speaking) "읽기 멈춤" else "소리로 읽기", inFront = speaker.speaking) { speaker.toggle(text) },
+                        ToolItem(Tool.TAGS, hasText) {
                             val tags = HashTags.join(text)
                             if (tags.isEmpty()) toast(context, "# 태그를 찾지 못했어요.") else show(tags)
-                        }
-                        Entry(Icons.Outlined.Translate, "번역", hasText) { tool = HistoryTool.TRANSLATE }
-                        PhotoToolItems(
-                            enabled = ready,
-                            onTranslate = { showMenu = false; tool = HistoryTool.PHOTO_TRANSLATION },
-                            onRedact = { showMenu = false; tool = HistoryTool.REDACT },
-                        )
-                        Entry(
-                            if (speaker.speaking) Icons.Outlined.Stop else Icons.AutoMirrored.Outlined.VolumeUp,
-                            if (speaker.speaking) "읽기 멈춤" else "소리로 읽기",
-                            hasText,
-                        ) { speaker.toggle(text) }
-                        Entry(Icons.Outlined.Sell, "명사만 뽑기", hasText) { tool = HistoryTool.NOUNS }
-                        Entry(Icons.Outlined.Calculate, "금액 계산", hasText) { tool = HistoryTool.AMOUNTS }
-                        Entry(Icons.Outlined.SaveAlt, "파일로 저장", hasText && !working) {
+                        },
+                        ToolItem(Tool.NOUNS, hasText) { tool = HistoryTool.NOUNS },
+                        ToolItem(Tool.AMOUNTS, hasText) { tool = HistoryTool.AMOUNTS },
+                        ToolItem(Tool.REDACT, ready) { tool = HistoryTool.REDACT },
+                        ToolItem(Tool.PHOTO_TRANSLATION, ready) { tool = HistoryTool.PHOTO_TRANSLATION },
+                        ToolItem(Tool.TABLE, ready) { photo?.let(::copyTable) },
+                        ToolItem(Tool.FILE, hasText && !working) {
                             work(SAVE_FAILED) {
                                 pages = vm.historyPages(item)
                                 tool = HistoryTool.SAVE
                             }
-                        }
-                        Entry(Icons.Outlined.Image, "사진 저장", !working, savePhoto)
-                        Entry(Icons.Outlined.CollectionsBookmark, "활용하기", ready) { extra = Extra.CHOOSE }
-                    }
-                }
+                        },
+                        ToolItem(Tool.PHOTO, !working, onClick = savePhoto),
+                    ) + extraItems(hasPhoto = ready, hasText = ready && hasText) { extra = it },
+                    onOpenCollection = { extra = Extra.COLLECTION },
+                )
             }
             OutlinedTextField(
                 colors = fieldColors(),
@@ -259,7 +230,7 @@ internal fun HistoryDetail(
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 textStyle = ReadingText,
             )
-            SmartActionChips(text)
+            NextSteps(text, item.id, onOpen = { extra = it })
             Spacer(Modifier.height(8.dp))
             val canUse = text.isNotBlank()
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -297,7 +268,9 @@ internal fun HistoryDetail(
     }
     val open = extra
     val shot = photo
-    if (open != null && shot != null) {
+    if (open == Extra.COLLECTION) {
+        CollectionScreen(onClose = { extra = null })
+    } else if (open != null && shot != null) {
         ExtraTools(
             open = open,
             onOpen = { extra = it },

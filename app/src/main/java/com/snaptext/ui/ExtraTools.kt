@@ -16,20 +16,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
-import androidx.compose.material.icons.automirrored.outlined.StickyNote2
-import androidx.compose.material.icons.outlined.ConfirmationNumber
-import androidx.compose.material.icons.outlined.Draw
-import androidx.compose.material.icons.outlined.FormatQuote
-import androidx.compose.material.icons.outlined.Quiz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -45,7 +37,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -77,12 +68,11 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneOffset
 
-/** What "활용하기" on the result screen is showing. */
-enum class Extra { CHOOSE, SIGNATURE, BOARD, QUOTES, RECEIPT, QUIZ, COUPON, COLLECTION }
+/** The tools that open a screen or dialog of their own over a result or a record. */
+enum class Extra { SIGNATURE, BOARD, QUOTES, RECEIPT, QUIZ, COUPON, COLLECTION }
 
 internal fun LocalDate.label() = "$year. $monthValue. $dayOfMonth."
 
-/** The features behind the one "활용하기" item, so the result menu grows by a single line. */
 @Composable
 fun ExtraTools(
     open: Extra,
@@ -96,7 +86,6 @@ fun ExtraTools(
 ) {
     val close = { onOpen(null) }
     when (open) {
-        Extra.CHOOSE -> ChooseDialog(hasText = text.isNotBlank(), onOpen = onOpen, onDismiss = close)
         Extra.SIGNATURE -> SignatureScreen(photo, frame, onClose = close)
         Extra.BOARD -> BoardDialog(onReadBoard, onApply = onApply, onDismiss = close)
         Extra.QUOTES -> QuotesDialog(text, onDismiss = close)
@@ -104,42 +93,6 @@ fun ExtraTools(
         Extra.QUIZ -> QuizDialog(text, onDismiss = close)
         Extra.COUPON -> CouponDialog(text, photo, start = null, onDismiss = close)
         Extra.COLLECTION -> CollectionScreen(onClose = close)
-    }
-}
-
-@Composable
-private fun ChooseDialog(hasText: Boolean, onOpen: (Extra?) -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("활용하기") },
-        text = {
-            LazyColumn {
-                item { Choice(Icons.Outlined.Draw, "서명 이미지", "배경이 투명한 그림으로 저장") { onOpen(Extra.SIGNATURE) } }
-                item { Choice(Icons.AutoMirrored.Outlined.StickyNote2, "칠판 정리", "칠판 글을 메모로") { onOpen(Extra.BOARD) } }
-                item { Choice(Icons.Outlined.FormatQuote, "책 문장 모으기", "고른 문장을 날짜와 함께", hasText) { onOpen(Extra.QUOTES) } }
-                item { Choice(Icons.AutoMirrored.Outlined.ReceiptLong, "가계부에 적기", "영수증 금액과 날짜를 월별로", hasText) { onOpen(Extra.RECEIPT) } }
-                item { Choice(Icons.Outlined.Quiz, "퀴즈 카드", "글을 빈칸 문제로", hasText) { onOpen(Extra.QUIZ) } }
-                item { Choice(Icons.Outlined.ConfirmationNumber, "쿠폰 지킴이", "기한이 끝나기 전에 알림") { onOpen(Extra.COUPON) } }
-            }
-        },
-        confirmButton = { QuietButton(onClick = { onOpen(Extra.COLLECTION) }) { Text("모음 보기") } },
-        dismissButton = { QuietButton(onClick = onDismiss) { Text("닫기") } },
-    )
-}
-
-@Composable
-private fun Choice(icon: ImageVector, title: String, detail: String, enabled: Boolean = true, onClick: () -> Unit) {
-    val soft = MaterialTheme.colorScheme.onSurfaceVariant
-    Row(
-        Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, contentDescription = null, tint = if (enabled) MaterialTheme.colorScheme.onSurface else soft.copy(alpha = 0.5f))
-        Spacer(Modifier.width(16.dp))
-        Column {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = if (enabled) MaterialTheme.colorScheme.onSurface else soft.copy(alpha = 0.5f))
-            Text(if (enabled) detail else "읽은 글이 있어야 해요", style = MaterialTheme.typography.bodySmall, color = soft)
-        }
     }
 }
 

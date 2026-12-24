@@ -69,7 +69,7 @@ import java.time.YearMonth
 
 enum class Shelf(val label: String) { QUOTES("책 문장"), LEDGER("가계부"), QUIZ("퀴즈"), COUPON("쿠폰") }
 
-/** Everything collected with "활용하기": book sentences, the ledger, quiz cards and coupons. */
+/** Everything collected: book sentences, the ledger, quiz cards and coupons. */
 @Composable
 fun CollectionScreen(start: Shelf? = null, onClose: () -> Unit) {
     val context = LocalContext.current
@@ -110,7 +110,7 @@ fun CollectionScreen(start: Shelf? = null, onClose: () -> Unit) {
             Shelf.LEDGER -> Ledger(expenses, store)
             Shelf.QUIZ -> DeckList(decks, store, onPlay = { playing = it.id })
             Shelf.COUPON -> if (coupons.isEmpty()) {
-                Empty("쿠폰이나 기프티콘을 찍거나 불러온 다음, 결과 화면의 ··· 메뉴에서 \"활용하기\", \"쿠폰 지킴이\"를 눌러 보세요.")
+                Empty("쿠폰이나 기프티콘을 찍거나 불러온 다음, 글 아래의 \"끝나기 전에 알림 받기\"를 눌러 보세요.")
             } else {
                 CouponList(coupons, onOpen = { showing = it.id })
             }
@@ -169,7 +169,7 @@ private fun QuoteList(quotes: List<Quote>, store: CollectionStore, onDraw: (Quot
     var deleting by remember { mutableStateOf<Quote?>(null) }
     val canAddWidget = remember { QuoteWidget.canAdd(context) }
     if (quotes.isEmpty()) {
-        Empty("마음에 드는 문장을 찍고, 결과 화면의 ··· 메뉴에서 \"활용하기\", \"책 문장 모으기\"를 눌러 보세요.")
+        Empty("마음에 드는 문장을 찍고, 결과 화면의 ··· 메뉴에서 \"모든 기능\", \"책 문장 모으기\"를 눌러 보세요.")
         return
     }
     LazyColumn(contentPadding = listPadding, verticalArrangement = Arrangement.spacedBy(Space.item)) {
@@ -212,7 +212,7 @@ private fun QuoteList(quotes: List<Quote>, store: CollectionStore, onDraw: (Quot
 private fun ColumnScope.Ledger(expenses: List<Expense>, store: CollectionStore) {
     val context = LocalContext.current
     if (expenses.isEmpty()) {
-        Empty("영수증을 찍고, 결과 화면의 ··· 메뉴에서 \"활용하기\", \"가계부에 적기\"를 눌러 보세요.")
+        Empty("영수증을 찍고, 글 아래의 \"가계부에 적기\"를 눌러 보세요.")
         return
     }
     var chosen by remember { mutableStateOf<YearMonth?>(null) }
@@ -277,7 +277,7 @@ private fun ColumnScope.Ledger(expenses: List<Expense>, store: CollectionStore) 
 private fun DeckList(decks: List<QuizDeck>, store: CollectionStore, onPlay: (QuizDeck) -> Unit) {
     var deleting by remember { mutableStateOf<QuizDeck?>(null) }
     if (decks.isEmpty()) {
-        Empty("외울 글을 찍고, 결과 화면의 ··· 메뉴에서 \"활용하기\", \"퀴즈 카드\"를 눌러 보세요.")
+        Empty("외울 글을 찍고, 결과 화면의 ··· 메뉴에서 \"모든 기능\", \"퀴즈 카드\"를 눌러 보세요.")
         return
     }
     val context = LocalContext.current

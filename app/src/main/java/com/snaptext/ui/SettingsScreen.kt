@@ -25,6 +25,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -36,6 +38,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -46,6 +49,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import com.snaptext.ui.theme.AppCard
@@ -68,7 +74,9 @@ import com.snaptext.OutputMode
 import com.snaptext.PcMethod
 import com.snaptext.Settings
 import com.snaptext.ShareHelper
+import com.snaptext.SpeedLog
 import com.snaptext.ThemeMode
+import com.snaptext.ToolUse
 import com.snaptext.label
 import com.snaptext.ocr.OcrLanguage
 import kotlinx.coroutines.Dispatchers
@@ -89,6 +97,8 @@ fun SettingsScreen(
     backupWork: String?,
     onSaveBackup: (Uri) -> Unit,
     onRestoreBackup: (Uri) -> Unit,
+    /** Opened to choose the app to send to. */
+    pickTarget: Boolean = false,
     onClose: () -> Unit,
 ) {
     var pickApp by remember { mutableStateOf(false) }
@@ -109,7 +119,9 @@ fun SettingsScreen(
         }
 
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).imePadding().padding(horizontal = Space.edge)) {
-            Section("찍은 뒤에") {
+            Spacer(Modifier.height(8.dp))
+            AppCard {
+            Section("찍은 뒤에", if (settings.output == OutputMode.APP) settings.targetLabel ?: settings.output.label else settings.output.label, startOpen = pickTarget) {
                 OutputMode.entries.forEach { mode ->
                     val sub = when (mode) {
                         OutputMode.APP -> settings.targetLabel ?: "앱을 골라주세요"
@@ -122,18 +134,32 @@ fun SettingsScreen(
                 }
             }
 
-            Section("인식 언어") {
+            Section("인식 언어", settings.language.label) {
                 OcrLanguage.entries.forEach { lang ->
                     val sub = if (lang == OcrLanguage.ENGLISH) "영수증, 코드, 계좌번호처럼 영어·숫자만 있을 때 쓰세요" else null
                     Choice(lang.label, sub, settings.language == lang) { onChange { it.copy(language = lang) } }
                 }
             }
 
-            Section("손글씨 인식") {
+            Section(
+                "손글씨 인식",
+                when (handwritingModel) {
+                    HandwritingModel.State.Ready -> "쓸 수 있어요"
+                    is HandwritingModel.State.Downloading -> "받는 중"
+                    else -> "파일을 받으면 쓸 수 있어요"
+                },
+            ) {
                 HandwritingModelRow(handwritingModel, onDownloadHandwriting, onCancelHandwritingDownload, onDeleteHandwriting)
             }
 
-            Section("카메라 · 텍스트") {
+            Section(
+                "카메라 · 텍스트",
+                listOfNotNull(
+                    "자동 촬영".takeIf { settings.autoCapture },
+                    "반듯하게 펴기".takeIf { settings.straightenPage },
+                    "문단 합치기".takeIf { settings.mergeParagraphs },
+                ).joinToString(" · ").ifEmpty { "자동 촬영, 반듯하게 펴기, 문단 합치기" },
+            ) {
                 ToggleRow(
                     title = "실시간 글자 감지",
                     subtitle = "찍기 전에 화면에서 읽히는 글자 영역을 미리 표시해요",
@@ -160,7 +186,7 @@ fun SettingsScreen(
                 )
             }
 
-            Section("PC로 보내기") {
+            Section("PC로 보내기", settings.pcMethod.label) {
                 Text(
                     "결과 화면의 \"PC로\" 버튼이 어떻게 보낼지 골라요.",
                     style = MaterialTheme.typography.bodySmall,
@@ -203,16 +229,24 @@ fun SettingsScreen(
                 )
             }
 
-            Section("알림") { ReminderSettings(settings, onChange) }
+            Section(
+                "알림",
+                listOfNotNull("퀴즈 복습".takeIf { settings.quizReminder }, "쿠폰 기한".takeIf { settings.couponReminder }).joinToString(" · ").ifEmpty { "꺼짐" },
+            ) { ReminderSettings(settings, onChange) }
 
-            Section("최근 기록 보관") { HistoryLimit(settings, records, onHistoryLimit) }
+            Section("최근 기록 보관", if (settings.historyLimit == 0) "모두 두기" else "최근 ${"%,d".format(settings.historyLimit)}개") { HistoryLimit(settings, records, onHistoryLimit) }
 
-            Section("백업") { BackupRows(backupWork, onSaveBackup, onRestoreBackup) }
+            Section("백업", backupWork ?: "기록과 모음을 파일 하나로") { BackupRows(backupWork, onSaveBackup, onRestoreBackup) }
 
-            Section("화면 테마") {
+            Section("화면 테마", settings.theme.label) {
                 ThemeMode.entries.forEach { t ->
                     Choice(t.label, null, settings.theme == t) { onChange { it.copy(theme = t) } }
                 }
+            }
+
+            Section("··· 메뉴", "자주 쓰는 기능이 앞에 나와요") { MenuReset() }
+
+            Section("읽기 속도", speedLine()) { SpeedInfo() }
             }
             Spacer(Modifier.height(32.dp))
         }
@@ -361,16 +395,99 @@ private fun HandwritingModelRow(
     }
 }
 
-/** A titled group of settings on one card. */
+/** One line with the setting as it is now; a tap opens what can be changed. */
 @Composable
-private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Text(
-        title,
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = 24.dp, bottom = 8.dp),
-    )
-    AppCard { Column(Modifier.padding(vertical = 8.dp), content = content) }
+private fun Section(title: String, now: String, startOpen: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    var open by remember { mutableStateOf(startOpen) }
+    val soft = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        Modifier.fillMaxWidth()
+            .clickable(role = Role.Button, onClickLabel = if (open) "접기" else "펼치기") { open = !open }
+            .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            if (!open) Text(now, style = MaterialTheme.typography.bodySmall, color = soft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, contentDescription = null, tint = soft)
+    }
+    if (open) Column(Modifier.padding(bottom = 12.dp), content = content)
+}
+
+@Composable
+private fun MenuReset() {
+    val context = LocalContext.current
+    val use = remember { ToolUse.get(context) }
+    val counts by use.counts.collectAsState()
+    Column(Modifier.padding(horizontal = 16.dp)) {
+        Text(
+            "결과 화면의 ··· 메뉴에는 자주 쓴 기능 ${ToolUse.FRONT}개만 나오고, 나머지는 \"모든 기능\"에 있어요. 쓴 횟수는 이 폰 안에서만 세요.",
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        QuietButton(onClick = use::clear, enabled = counts.isNotEmpty()) { Text("메뉴를 처음처럼") }
+    }
+}
+
+@Composable
+private fun speedLine(): String {
+    val context = LocalContext.current
+    val shots by remember { SpeedLog.get(context) }.shots.collectAsState()
+    return SpeedLog.summary(shots)?.let { "보통 ${SpeedLog.seconds(it.typical)}" } ?: "사진을 찍으면 재기 시작해요"
+}
+
+/** How long the last photos took, stage by stage. */
+@Composable
+private fun SpeedInfo() {
+    val context = LocalContext.current
+    val log = remember { SpeedLog.get(context) }
+    val shots by log.shots.collectAsState()
+    val s = remember(shots) { SpeedLog.summary(shots) }
+    val soft = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(Modifier.padding(horizontal = 16.dp)) {
+        if (s == null) {
+            Text("사진을 몇 장 찍고 다시 보세요. 촬영 버튼을 누른 때부터 글이 나올 때까지의 시간을 재요.", style = MaterialTheme.typography.bodyMedium)
+            return@Column
+        }
+        Text(SpeedLog.seconds(s.typical), style = MaterialTheme.typography.titleLarge)
+        Text(
+            "촬영 버튼을 누르고 글이 나올 때까지 · 최근 ${s.shots}장의 가운데 값",
+            style = MaterialTheme.typography.bodySmall,
+            color = soft,
+        )
+        Text(
+            "3초 안에 나온 사진 ${s.shots}장 중 ${s.inGoal}장, 가장 느릴 때 ${SpeedLog.seconds(s.slowest)}",
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        s.typicalUse?.let {
+            Text("찍고 나서 복사하거나 보내기까지 ${SpeedLog.seconds(it)}", style = MaterialTheme.typography.bodyMedium)
+        }
+        Text("단계별 평균", style = MaterialTheme.typography.bodySmall, color = soft, modifier = Modifier.padding(top = 16.dp, bottom = 4.dp))
+        val longest = s.stages.maxOfOrNull { it.second } ?: 1L
+        s.stages.forEach { (stage, ms) ->
+            Column(Modifier.padding(vertical = 4.dp).semantics(mergeDescendants = true) {}) {
+                Row(Modifier.fillMaxWidth()) {
+                    Text(stage.label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    Text(SpeedLog.stageTime(ms), style = MaterialTheme.typography.bodyMedium)
+                }
+                Box(
+                    Modifier.padding(top = 4.dp).fillMaxWidth(ms.toFloat() / longest).height(4.dp)
+                        .background(MaterialTheme.colorScheme.onSurfaceVariant, AppShape),
+                )
+            }
+        }
+        Text(
+            "시간만 이 폰에 남기고, 사진이나 글은 남기지 않아요.",
+            style = MaterialTheme.typography.bodySmall,
+            color = soft,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        Row {
+            QuietButton(onClick = { ShareHelper.copyToClipboard(context, SpeedLog.report(s), "속도 기록을 복사했어요.") }) { Text("복사") }
+            QuietButton(onClick = log::clear) { Text("다시 재기") }
+        }
+    }
 }
 
 @Composable
