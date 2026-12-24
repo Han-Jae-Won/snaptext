@@ -48,8 +48,9 @@ internal fun NextSteps(text: String, historyId: Long?, onOpen: (Extra) -> Unit) 
         text,
         hidden = when (suggestion) {
             is Suggestion.Card -> setOf(SmartActionType.CONTACT)
-            // The day something was bought or runs out is not an appointment.
-            is Suggestion.Receipt, is Suggestion.CouponUntil -> setOf(SmartActionType.EVENT)
+            // The day something was bought or runs out is not an appointment, and the shop's registration number no account.
+            is Suggestion.Receipt -> setOf(SmartActionType.EVENT, SmartActionType.ACCOUNT)
+            is Suggestion.CouponUntil -> setOf(SmartActionType.EVENT)
             null -> emptySet()
         },
     )

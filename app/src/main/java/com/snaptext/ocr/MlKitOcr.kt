@@ -13,11 +13,8 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.snaptext.ShotClock
 import com.snaptext.ShotStage
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -68,11 +65,10 @@ object MlKitOcr {
         mergeParagraphs: Boolean = true,
         findTags: Boolean = false,
         clock: ShotClock? = null,
-    ): OcrResult = coroutineScope {
+    ): OcrResult {
         val t0 = SystemClock.elapsedRealtime()
         val client = if (lang == OcrLanguage.ENGLISH) latin else korean
-        // Measured while ML Kit is already reading.
-        val measuring = async(Dispatchers.Default) { ImageQuality.stats(src) }
+        val stats = ImageQuality.stats(src)
 
         // 1. Normal pass at a fast size; small text gets a second look at full resolution.
         var work = ImageQuality.scaledTo(src, BASE_SIDE)
@@ -95,9 +91,7 @@ object MlKitOcr {
                     big.recycle()
                 }
             }
-
             clock?.lap(ShotStage.READ)
-            val stats = measuring.await()
 
             // 6 & 7. A poor pass: try an enhanced copy and/or a half-size copy, keep the best.
             if (looksPoor(pieces)) {
@@ -141,7 +135,7 @@ object MlKitOcr {
                 (stats.blurVariance < ImageQuality.SOFT_VARIANCE && looksPoor(pieces))
             val ms = SystemClock.elapsedRealtime() - t0
             clock?.lap(ShotStage.RECHECK)
-            OcrResult(
+            return OcrResult(
                 text = joinLines(pieces.map { it.box to it.text }, mergeParagraphs = mergeParagraphs).trim(),
                 pieces = pieces,
                 boxCount = pieces.size,
@@ -161,19 +155,14 @@ object MlKitOcr {
      */
     suspend fun straightenPage(src: Bitmap, lang: OcrLanguage): Bitmap? {
         val page = withContext(Dispatchers.Default) { PageStraightener.find(src) } ?: return null
-        return coroutineScope {
-            // Flattening and the look at the text don't need each other, so they share the wait.
-            val flat = async(Dispatchers.Default) { PageStraightener.flatten(src, page, wanted = { isActive }) }
-            val small = ImageQuality.scaledTo(src, PAGE_CHECK_SIDE)
-            val pieces = try {
-                read(small, if (lang == OcrLanguage.ENGLISH) latin else korean).scaled(src.width.toFloat() / small.width)
-            } finally {
-                if (small !== src) small.recycle()
-            }
-            if (pageKeepsText(page, pieces, margin = max(src.width, src.height) * 0.01f)) return@coroutineScope flat.await()
-            flat.cancel()
-            null
+        val small = ImageQuality.scaledTo(src, PAGE_CHECK_SIDE)
+        val pieces = try {
+            read(small, if (lang == OcrLanguage.ENGLISH) latin else korean).scaled(src.width.toFloat() / small.width)
+        } finally {
+            if (small !== src) small.recycle()
         }
+        if (!pageKeepsText(page, pieces, margin = max(src.width, src.height) * 0.01f)) return null
+        return withContext(Dispatchers.Default) { PageStraightener.flatten(src, page) }
     }
 
     /**
