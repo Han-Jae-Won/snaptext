@@ -26,7 +26,7 @@ object Backup {
     /** Written last, so a file that was cut short is noticed. */
     private const val END = "end"
     private const val PINS = "pinned.txt"
-    private val historyFile = Regex("\\d{1,18}\\.(?:jpg|txt|hand|pages|chat\\.json)")
+    private val historyFile = Regex("\\d{1,18}\\.(?:jpg|p\\d{1,3}\\.jpg|txt|hand|pages|parts\\.json|labels|chat\\.json)")
     private val photo = Regex("\\d{1,18}\\.jpg")
     private val shelf = Regex("[a-z]{1,20}\\.json")
 

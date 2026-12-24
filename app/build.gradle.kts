@@ -87,4 +87,6 @@ dependencies {
     implementation("com.github.shin285:KOMORAN:3.3.9")
 
     testImplementation("junit:junit:4.13.2")
+    // Android's own JSON classes are empty stubs in unit tests.
+    testImplementation("org.json:json:20240303")
 }

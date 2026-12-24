@@ -7,6 +7,7 @@ import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import org.json.JSONArray
 import java.io.File
 import java.io.OutputStream
 
@@ -18,16 +19,27 @@ data class HistoryItem(
     val pinned: Boolean = false,
     /** The text was read as handwriting. */
     val handwriting: Boolean = false,
-    /** More than 1 for a PDF: [photo] is its first page, the text is from all of them. */
+    /** More than 1 for a PDF or for photos read together: [photo] is the first page, the text is from all of them. */
     val pages: Int = 1,
+    /** The photos of all pages when several were read together; empty for one photo, and for a PDF. */
+    val photos: List<File> = emptyList(),
+    val labels: List<String> = emptyList(),
+    /** When the text last changed, so a list of records differs after an edit. */
+    val changedAt: Long = 0,
 ) {
     val text: String get() = runCatching { textFile.readText() }.getOrDefault("")
 }
 
 /** Keeps captures (photo + text) in the app's private storage. */
-class HistoryStore(context: Context) {
-    private val settings = SettingsRepository.get(context).settings
-    private val dir = File(context.filesDir, "history").apply { mkdirs() }
+class HistoryStore internal constructor(root: File, private val limit: () -> Int) {
+    constructor(context: Context) : this(
+        context.filesDir,
+        SettingsRepository.get(context).settings.let { settings -> { settings.value.historyLimit } },
+    )
+
+    private val dir = File(root, "history").apply { mkdirs() }
+    /** Records just deleted, until they can't be brought back any more. */
+    private val trash = File(root, "history_deleted")
     private val pinnedFile = File(dir, "pinned.txt")
 
     /** Reserves a unique id, so a result can show before its files are written with [save]. */
@@ -39,8 +51,11 @@ class HistoryStore(context: Context) {
 
     fun save(photo: Bitmap, text: String): Long = newId().also { save(it, photo, text) }
 
-    /** Writes the photo (scaled down to [MAX_PHOTO_SIDE]) and text under a reserved [id]. */
-    fun save(id: Long, photo: Bitmap, text: String, handwriting: Boolean = false, pages: Int = 1) {
+    /**
+     * Writes the photo (scaled down to [MAX_PHOTO_SIDE]) and text under a reserved [id]. Without [trim] no old
+     * record makes room for this one: for pages that end up in one record.
+     */
+    fun save(id: Long, photo: Bitmap, text: String, handwriting: Boolean = false, pages: Int = 1, trim: Boolean = true) {
         val scaled = scaledForStorage(photo)
         try {
             synchronized(lock) {
@@ -48,7 +63,7 @@ class HistoryStore(context: Context) {
                 File(dir, "$id.txt").writeText(text)
                 markHandwritingLocked(id, handwriting)
                 if (pages > 1) pagesFile(id).writeText(pages.toString())
-                trimLocked()
+                if (trim) trimLocked()
             }
         } finally {
             if (scaled !== photo) scaled.recycle()
@@ -79,6 +94,68 @@ class HistoryStore(context: Context) {
     /** Holds the number of pages of a PDF; a photo has no such file. */
     private fun pagesFile(id: Long) = File(dir, "$id.pages")
 
+    /** The text of each page, when several photos were read together. */
+    private fun partsFile(id: Long) = File(dir, "$id.parts.json")
+
+    /** The photo of page [index] (from 0). */
+    private fun pagePhoto(id: Long, index: Int) = File(dir, if (index == 0) "$id.jpg" else "$id.p$index.jpg")
+
+    /** The texts of the pages of a record with several photos, as they were read; empty for any other record. */
+    fun pageTexts(id: Long): List<String> = synchronized(lock) {
+        partsFile(id).takeIf { it.exists() }?.let { f ->
+            runCatching { JSONArray(f.readText()).let { a -> List(a.length()) { a.getString(it) } } }.getOrNull()
+        }.orEmpty()
+    }
+
+    /**
+     * Turns the records [pageIds] into one new record that holds all of their photos. Returns its id and the photo
+     * of each page (null for a page whose record is gone), or null, with nothing changed, when no photo is left.
+     */
+    fun merge(pageIds: List<Long?>, texts: List<String>, text: String): Pair<Long, List<File?>>? = synchronized(lock) {
+        val there = pageIds.indices.filter { i -> pageIds[i]?.let { pagePhoto(it, 0).exists() } == true }
+        if (there.isEmpty()) return null
+        val id = newId()
+        val ids = there.map { pageIds[it]!! }
+        val files = groupedNames()
+        val labels = ids.flatMap(::readLabelsLocked).distinct()
+        val handwriting = ids.any { handwritingFile(it).exists() }
+        val pinned = readPinnedLocked()
+        // The first photo goes last: until then the pages are still records of their own.
+        val photos = arrayOfNulls<File>(pageIds.size)
+        File(dir, "$id.txt").writeText(text)
+        partsFile(id).writeText(JSONArray(there.map { texts[it] }).toString())
+        pagesFile(id).writeText(there.size.toString())
+        markHandwritingLocked(id, handwriting)
+        writeLabelsLocked(id, labels)
+        for (n in there.indices.reversed()) {
+            val to = pagePhoto(id, n)
+            pagePhoto(ids[n], 0).copyTo(to, overwrite = true)
+            photos[there[n]] = to
+        }
+        if (ids.any { it in pinned }) writePinnedLocked(pinned.apply { add(id) })
+        ids.forEach { old -> deleteLocked(old, files[old].orEmpty()) }
+        trimLocked()
+        id to photos.toList()
+    }
+
+    private fun labelsFile(id: Long) = File(dir, "$id.labels")
+
+    private fun readLabelsLocked(id: Long): List<String> =
+        labelsFile(id).takeIf { it.exists() }?.let { f -> runCatching { f.readLines().filter(String::isNotBlank) }.getOrNull() }.orEmpty()
+
+    private fun writeLabelsLocked(id: Long, labels: List<String>) {
+        if (labels.isEmpty()) labelsFile(id).delete() else labelsFile(id).writeText(labels.joinToString("\n"))
+    }
+
+    /** Puts [label] on every record in [ids], or takes it off. */
+    fun setLabel(ids: Collection<Long>, label: String, on: Boolean) = synchronized(lock) {
+        for (id in ids) {
+            if (!pagePhoto(id, 0).exists()) continue
+            val before = readLabelsLocked(id)
+            writeLabelsLocked(id, if (on) (before + label).distinct() else before - label)
+        }
+    }
+
     private fun chatFile(id: Long) = File(dir, "$id.chat.json")
 
     /** The chat about a capture, as saved by [saveChat]; deleted together with the capture. */
@@ -93,7 +170,39 @@ class HistoryStore(context: Context) {
 
     fun list(): List<HistoryItem> = synchronized(lock) { listLocked() }
 
-    fun delete(id: Long) = synchronized(lock) { deleteLocked(id) }
+    /** Deletes records so that [undoDelete] can still bring them back; those deleted before are gone for good. */
+    fun delete(ids: Collection<Long>) = synchronized(lock) {
+        emptyTrash()
+        trash.mkdirs()
+        val pinned = readPinnedLocked()
+        val files = groupedNames()
+        for (id in ids) {
+            // The photo goes first: a record without one is not listed.
+            for (name in files[id].orEmpty().sortedByDescending { it == "$id.jpg" }) File(dir, name).renameTo(File(trash, name))
+        }
+        val gone = ids.filter { it in pinned }
+        if (gone.isNotEmpty()) {
+            File(trash, pinnedFile.name).writeText(gone.joinToString("\n"))
+            writePinnedLocked(pinned.apply { removeAll(gone.toSet()) })
+        }
+    }
+
+    /** Brings back what the last [delete] took away. */
+    fun undoDelete() = synchronized(lock) {
+        val pins = File(trash, pinnedFile.name)
+        if (pins.exists()) {
+            writePinnedLocked(readPinnedLocked().apply { addAll(pins.readLines().mapNotNull { it.toLongOrNull() }) })
+            pins.delete()
+        }
+        trash.list().orEmpty().sortedBy { photoName.matches(it) }.forEach { File(trash, it).renameTo(File(dir, it)) }
+        emptyTrash()
+    }
+
+    /** After this, deleted records are gone for good. */
+    fun emptyTrash() = synchronized(lock) {
+        trash.deleteRecursively()
+        Unit
+    }
 
     fun togglePin(id: Long): Boolean = synchronized(lock) {
         val pinned = readPinnedLocked()
@@ -126,26 +235,29 @@ class HistoryStore(context: Context) {
 
     private fun listLocked(): List<HistoryItem> {
         val pinned = readPinnedLocked()
-        return dir.listFiles { f -> f.name.endsWith(".jpg") }.orEmpty()
-            .mapNotNull { f ->
-                f.nameWithoutExtension.toLongOrNull()?.let { id ->
-                    HistoryItem(
-                        id, f, File(dir, "$id.txt"),
-                        pinned = id in pinned,
-                        handwriting = handwritingFile(id).exists(),
-                        pages = pagesFile(id).takeIf { it.exists() }?.let { p -> runCatching { p.readText().trim().toInt() }.getOrNull() } ?: 1,
-                    )
-                }
+        return groupedNames().filter { (id, names) -> "$id.jpg" in names }
+            .map { (id, names) ->
+                val pages = if ("$id.pages" in names) runCatching { pagesFile(id).readText().trim().toInt() }.getOrNull() ?: 1 else 1
+                HistoryItem(
+                    id, File(dir, "$id.jpg"), File(dir, "$id.txt"),
+                    pinned = id in pinned,
+                    handwriting = "$id.hand" in names,
+                    pages = pages,
+                    photos = if ("$id.parts.json" in names) (0 until pages).map { pagePhoto(id, it) }.filter { it.name in names } else emptyList(),
+                    labels = if ("$id.labels" in names) readLabelsLocked(id) else emptyList(),
+                    changedAt = File(dir, "$id.txt").lastModified(),
+                )
             }
             .sortedWith(compareByDescending<HistoryItem> { it.pinned }.thenByDescending { it.id })
     }
 
-    private fun deleteLocked(id: Long) {
-        File(dir, "$id.jpg").delete()
-        File(dir, "$id.txt").delete()
-        chatFile(id).delete()
-        handwritingFile(id).delete()
-        pagesFile(id).delete()
+    /** The names of all files, by the record they belong to. */
+    private fun groupedNames(): Map<Long, Set<String>> =
+        dir.list().orEmpty().groupBy { it.substringBefore('.').toLongOrNull() }
+            .mapNotNull { (id, names) -> id?.let { it to names.toSet() } }.toMap()
+
+    private fun deleteLocked(id: Long, names: Set<String>) {
+        names.forEach { File(dir, it).delete() }
         val pinned = readPinnedLocked()
         if (pinned.remove(id)) writePinnedLocked(pinned)
     }
@@ -154,8 +266,12 @@ class HistoryStore(context: Context) {
     fun trim() = synchronized(lock) { trimLocked() }
 
     private fun trimLocked() {
-        val limit = settings.value.historyLimit
-        if (limit > 0) overLimit(listLocked(), limit).forEach { deleteLocked(it.id) }
+        val limit = limit()
+        if (limit <= 0) return
+        val over = overLimit(listLocked(), limit)
+        if (over.isEmpty()) return
+        val files = groupedNames()
+        over.forEach { deleteLocked(it.id, files[it.id].orEmpty()) }
     }
 
     /** The list of pinned records, for a backup. */
@@ -194,6 +310,10 @@ class HistoryStore(context: Context) {
 
         /** Long side of saved photos: plenty to read and re-recognise text, about a third of the camera's size. */
         const val MAX_PHOTO_SIDE = 2048
+        /** Labels offered before the user made any. */
+        val LABELS = listOf("영수증", "명함", "공부")
+        const val MAX_LABEL = 12
+        private val photoName = Regex("\\d+\\.jpg")
         private val lock = Any()
         private var lastId = 0L
 

@@ -123,7 +123,7 @@ import com.snaptext.ui.theme.QuietMenu
 import com.snaptext.ui.theme.Space
 import com.snaptext.ui.theme.appTween
 import com.snaptext.ui.theme.pressScale
-import com.snaptext.IncomingFile
+import com.snaptext.IncomingFiles
 import com.snaptext.LaunchAction
 import com.snaptext.OpenLocalDocument
 import com.snaptext.OutputMode
@@ -165,7 +165,7 @@ fun CameraScreen(vm: OcrViewModel = viewModel()) {
     }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hasPermission = it }
     LaunchedEffect(Unit) {
-        val skippingCamera = IncomingFile.uri.value != null || LaunchAction.pending.value in setOf(
+        val skippingCamera = IncomingFiles.uris.value.isNotEmpty() || LaunchAction.pending.value in setOf(
             LaunchAction.ACTION_OPEN_GALLERY, LaunchAction.ACTION_QUOTES, LaunchAction.ACTION_QUIZ, LaunchAction.ACTION_COUPONS,
         )
         if (!hasPermission && !skippingCamera) launcher.launch(Manifest.permission.CAMERA)
@@ -206,6 +206,8 @@ private fun CameraContent(
     var liveScan by remember { mutableStateOf<LiveScanResult?>(null) }
     var showHistory by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
+    var showPages by remember { mutableStateOf(false) }
+    var clearPages by remember { mutableStateOf(false) }
     var finding by remember { mutableStateOf(false) }
     var findWords by remember { mutableStateOf(emptyList<String>()) }
     var findResult by remember { mutableStateOf<FindResult?>(null) }
@@ -213,24 +215,24 @@ private fun CameraContent(
     var shelf by remember { mutableStateOf<Shelf?>(null) }
     var cameraController by remember { mutableStateOf<LifecycleCameraController?>(null) }
 
-    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) vm.processUri(uri)
-    }
+    val pickImage = rememberLauncherForActivityResult(remember { ActivityResultContracts.PickMultipleVisualMedia(MAX_PHOTOS) }) { uris -> vm.processUris(uris) }
     val pickFile = rememberLauncherForActivityResult(OpenLocalDocument()) { uri ->
         if (uri != null) vm.processUri(uri)
     }
     var showSources by remember { mutableStateOf(false) }
 
     // Handle images and PDFs from other apps ("공유 → 스냅텍스트", "연결 프로그램 → 스냅텍스트").
-    val incoming by IncomingFile.uri.collectAsStateWithLifecycle()
+    val incoming by IncomingFiles.uris.collectAsStateWithLifecycle()
     LaunchedEffect(incoming) {
-        incoming?.let { uri ->
-            IncomingFile.uri.value = null
+        if (incoming.isNotEmpty()) {
+            val uris = incoming
+            IncomingFiles.uris.value = emptyList()
             showHistory = false
             showSettings = false
             finding = false
             shelf = null
-            vm.processUri(uri)
+            showPages = false
+            vm.processUris(uris)
         }
     }
 
@@ -250,6 +252,7 @@ private fun CameraContent(
             if (opened != null) return@LaunchedEffect
             showHistory = false
             showSettings = false
+            showPages = false
             finding = action == LaunchAction.ACTION_FIND
             vm.reset()
             when (action) {
@@ -265,7 +268,7 @@ private fun CameraContent(
     val mainExecutor = remember(context) { ContextCompat.getMainExecutor(context) }
     val captureExecutor = remember { Dispatchers.Default.asExecutor() }
     val busy = state is OcrUiState.Processing
-    val cameraFree = hasPermission && state is OcrUiState.Idle && !showHistory && !showSettings && shelf == null && settings.onboarded
+    val cameraFree = hasPermission && state is OcrUiState.Idle && !showHistory && !showSettings && !showPages && shelf == null && settings.onboarded
     val findActive = cameraFree && finding
     val cameraVisible = cameraFree && !finding
     val liveScanActive = cameraVisible && (settings.livePreview || settings.autoCapture) && (batchMode || settings.output != OutputMode.PHOTO_SHARE)
@@ -278,7 +281,7 @@ private fun CameraContent(
     }
 
     val surfaceIsLight = MaterialTheme.colorScheme.surface.luminance() > 0.5f
-    val overSurface = state is OcrUiState.Done || state is OcrUiState.BatchDone || showHistory || showSettings || shelf != null
+    val overSurface = state is OcrUiState.Done || state is OcrUiState.BatchDone || showHistory || showSettings || showPages || shelf != null
     SystemBarIcons(darkIcons = surfaceIsLight && overSurface)
 
     val currentMode = if (batchMode) CaptureMode.BATCH else when (settings.output) {
@@ -644,14 +647,13 @@ private fun CameraContent(
             Row(
                 Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 220.dp)
                     .background(OnCamera.shade, AppShape)
-                    .padding(start = 16.dp),
+                    .padding(start = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("${batchPages.size}장 모임", color = Color.White, style = MaterialTheme.typography.bodyMedium)
-                Spacer(Modifier.width(8.dp))
+                QuietButton(onClick = { showPages = true }, color = OnCamera.ink) { Text("${batchPages.size}장 보기") }
                 QuietButton(onClick = vm::finishBatch, color = OnCamera.ink) { Text("합쳐서 보기", fontWeight = FontWeight.Bold) }
-                IconButton(onClick = vm::clearBatch) {
-                    Icon(Icons.Outlined.Close, contentDescription = "모은 페이지 지우기", tint = Color.White)
+                IconButton(onClick = { clearPages = true }) {
+                    Icon(Icons.Outlined.Close, contentDescription = "모은 사진 비우기", tint = Color.White)
                 }
             }
         }
@@ -806,6 +808,7 @@ private fun CameraContent(
                 BatchResultScreen(
                     s = s,
                     onClose = vm::reset,
+                    onTextUsed = { vm.updateHistoryText(s.historyId, it) },
                     onSendToPc = vm::sendToPc,
                 )
             }
@@ -855,6 +858,26 @@ private fun CameraContent(
                 onSaveBackup = vm::saveBackup,
                 onRestoreBackup = vm::restoreBackup,
                 onClose = { showSettings = false },
+            )
+        }
+        if (showPages) {
+            // The last page was taken out.
+            LaunchedEffect(batchPages.isEmpty()) { if (batchPages.isEmpty()) showPages = false }
+            BatchPagesScreen(
+                pages = batchPages,
+                onMove = vm::moveBatchPage,
+                onRemove = vm::removeBatchPage,
+                onFinish = { showPages = false; vm.finishBatch() },
+                onClose = { showPages = false },
+            )
+        }
+        if (clearPages) {
+            AlertDialog(
+                onDismissRequest = { clearPages = false },
+                title = { Text("모은 ${batchPages.size}장을 비울까요?") },
+                text = { Text("찍은 사진과 글은 최근 기록에 남아요.") },
+                confirmButton = { QuietButton(onClick = { clearPages = false; vm.clearBatch() }) { Text("비우기") } },
+                dismissButton = { QuietButton(onClick = { clearPages = false }) { Text("취소") } },
             )
         }
         shelf?.let { CollectionScreen(start = it, onClose = { shelf = null }) }
