@@ -212,13 +212,13 @@ class ScreenCaptureService : Service() {
 
     private suspend fun readAndCopy(bitmap: Bitmap) {
         val settings = SettingsRepository.get(this).settings.value
-        val result = MlKitOcr.recognize(bitmap, settings.language, settings.mergeParagraphs)
+        val result = WordFixes.apply(MlKitOcr.recognize(bitmap, settings.language, settings.mergeParagraphs), CollectionStore.get(this).wordFixes())
         val text = result.text
         if (text.isBlank()) {
             toast("화면에서 글자를 찾지 못했어요.")
             return
         }
-        withContext(Dispatchers.IO) { runCatching { HistoryStore(applicationContext).save(bitmap, text) } }
+        if (!settings.privateMode) withContext(Dispatchers.IO) { runCatching { HistoryStore(applicationContext).save(bitmap, text) } }
         ShareHelper.copyToClipboard(this, text, "화면 글자 복사됨 · ${text.length}자")
     }
 

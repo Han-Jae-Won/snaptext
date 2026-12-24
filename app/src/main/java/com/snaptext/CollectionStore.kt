@@ -100,6 +100,14 @@ class CollectionStore private constructor(private val context: Context) {
         { WordFix(it.getLong("id"), it.getString("wrong"), it.getString("right")) },
     )
 
+    /** The words to correct in a reading; none when they can't be loaded, since the reading matters more. */
+    suspend fun wordFixes(): List<WordFix> = try {
+        words.get()
+    } catch (e: java.io.IOException) {
+        Log.e(TAG, "Loading the words failed", e)
+        emptyList()
+    }
+
     /** False when it could not be saved. */
     suspend fun addWord(wrong: String, right: String): Boolean = words.replace { WordFixes.add(it, wrong, right, newId()) }
 
