@@ -110,6 +110,15 @@ fun joinLinesAsTable(items: List<Pair<TextBox, String>>): String {
     }
 }
 
+/** The pieces row by row, each row from left to right; the pieces keep their own boxes. */
+fun rowsOf(pieces: List<OcrPiece>): List<List<OcrPiece>> {
+    if (pieces.isEmpty()) return emptyList()
+    val upright = deskew(pieces.map { it.box to it.text })
+    // The index stands in for the text, to find the piece again.
+    return groupRows(upright.mapIndexed { i, (box, _) -> box to i.toString() })
+        .map { row -> row.sortedBy { it.first.minX }.map { pieces[it.second.toInt()] } }
+}
+
 /** Groups pieces into rows: pieces whose vertical centres are close share a row. */
 private fun groupRows(items: List<Item>): List<List<Item>> {
     val lines = ArrayList<MutableList<Item>>()
@@ -142,8 +151,7 @@ internal fun TextBox.angle(): Float = atan2(corners[1].y - corners[0].y, corners
  * rows become horizontal. Only used for layout: the boxes shown on screen are not changed.
  */
 internal fun deskew(items: List<Item>): List<Item> {
-    val wide = items.filter { it.first.width >= 2f * it.first.height }.ifEmpty { items }
-    val a = median(wide.map { it.first.angle() })
+    val a = pageAngle(items.map { it.first })
     if (abs(a) < MIN_DESKEW_RAD) return items
     val c = cos(a)
     val s = sin(a)
@@ -151,6 +159,10 @@ internal fun deskew(items: List<Item>): List<Item> {
         TextBox(box.corners.map { Pt(it.x * c + it.y * s, -it.x * s + it.y * c) }, box.score) to text
     }
 }
+
+/** The page's dominant text angle, in radians. */
+internal fun pageAngle(boxes: List<TextBox>): Float =
+    median(boxes.filter { it.width >= 2f * it.height }.ifEmpty { boxes }.map { it.angle() })
 
 private const val MIN_DESKEW_RAD = 0.0087f // about 0.5 degrees
 
