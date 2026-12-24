@@ -55,6 +55,12 @@
                 <data android:mimeType="image/*" />
                 <data android:mimeType="application/pdf" />
             </intent-filter>
+            <!-- Several photos shared at once are read together. -->
+            <intent-filter android:label="스냅텍스트로 글자 읽기">
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
             <!-- "연결 프로그램 → 스냅텍스트": open a PDF from a file app -->
             <intent-filter android:label="스냅텍스트로 글자 읽기">
                 <action android:name="android.intent.action.VIEW" />

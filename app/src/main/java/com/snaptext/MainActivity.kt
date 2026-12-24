@@ -26,9 +26,9 @@ object ShutterKey {
     @Volatile var enabled = false
 }
 
-/** An image or a PDF from another app ("공유 → 스냅텍스트" or opened with it), waiting to be read. */
-object IncomingFile {
-    val uri = MutableStateFlow<Uri?>(null)
+/** Images or a PDF from another app ("공유 → 스냅텍스트" or opened with it), waiting to be read. */
+object IncomingFiles {
+    val uris = MutableStateFlow<List<Uri>>(emptyList())
 }
 
 /** One-shot launch actions triggered by Quick Settings tile or launcher shortcuts. */
@@ -83,9 +83,17 @@ class MainActivity : ComponentActivity() {
                 } else {
                     @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_STREAM)
                 }
-                receive(uri)
+                receive(listOfNotNull(uri))
             }
-            Intent.ACTION_VIEW -> receive(intent.data)
+            Intent.ACTION_SEND_MULTIPLE -> {
+                val uris: List<Uri>? = if (Build.VERSION.SDK_INT >= 33) {
+                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION") intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
+                }
+                receive(uris.orEmpty())
+            }
+            Intent.ACTION_VIEW -> receive(listOfNotNull(intent.data))
             LaunchAction.ACTION_SCAN,
             LaunchAction.ACTION_QUICK_COPY,
             LaunchAction.ACTION_OPEN_GALLERY,
@@ -97,12 +105,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun receive(uri: Uri?) {
+    private fun receive(uris: List<Uri>) {
         // Only content:// from another app's provider; a file:// path or our own provider could
         // make this app open its own private files on another app's behalf.
-        if (uri != null && uri.scheme == "content" && uri.authority != "$packageName.fileprovider") {
-            IncomingFile.uri.value = uri
-        }
+        val others = uris.filter { it.scheme == "content" && it.authority != "$packageName.fileprovider" }
+        if (others.isNotEmpty()) IncomingFiles.uris.value = others
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {

@@ -34,6 +34,7 @@ import com.snaptext.Settings
 import com.snaptext.SettingsRepository
 import com.snaptext.ShareHelper
 import com.snaptext.ocr.OcrLanguage
+import com.snaptext.ocr.OcrPiece
 import com.snaptext.ocr.OcrResult
 import com.snaptext.ocr.ReadMode
 import kotlinx.coroutines.CancellationException
@@ -43,6 +44,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -83,8 +85,16 @@ sealed interface OcrUiState {
         /** With [reRecognizing]: the handwriting model is reading. */
         val readingHandwriting: Boolean = false,
     ) : OcrUiState
-    /** Several pages together: from 연속 촬영, or from a PDF that has [pdfPages] pages (not all of them may be read). */
-    data class BatchDone(val pages: List<PdfSourcePage>, val combinedText: String, val pdfPages: Int? = null) : OcrUiState {
+    /** Several pages together: photos, or a PDF that has [pdfPages] pages (not all of them may be read). */
+    data class BatchDone(
+        val pages: List<PdfSourcePage>,
+        val combinedText: String,
+        val pdfPages: Int? = null,
+        /** The one record that holds all pages. */
+        val historyId: Long? = null,
+        /** [combinedText] holds only the tags, the record the whole text. */
+        val tagsOnly: Boolean = false,
+    ) : OcrUiState {
         val pageCount: Int get() = pages.size
     }
     data class Error(val message: String) : OcrUiState
@@ -115,6 +125,9 @@ internal fun cropped(src: Bitmap, frame: Rect?, maxSide: Int): Bitmap {
 
 private const val CHECK_SPACE = "폰의 저장 공간을 확인해 주세요."
 
+/** Photos that can be picked or shared at once. */
+const val MAX_PHOTOS = 20
+
 class OcrViewModel(app: Application) : AndroidViewModel(app) {
 
     private val settingsRepo = SettingsRepository.get(app)
@@ -139,6 +152,8 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
     val state: StateFlow<OcrUiState> = _state
 
     init {
+        // Left over when the app was closed right after deleting.
+        viewModelScope.launch(historyIo) { history.emptyTrash() }
         refreshHistory()
         PcCode.load(app)
         // The server stops itself after a while without use; the setting follows so the screen agrees.
@@ -237,9 +252,37 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         if (pages.isEmpty()) return
         _batchPages.value = emptyList()
         _batchMode.value = false
+        _state.value = OcrUiState.Processing()
+        foreground?.cancel()
+        foreground = viewModelScope.launch { _state.value = joined(pages) }
+    }
+
+    /** Puts [pages] into one result and, in history, into one record. */
+    private suspend fun joined(pages: List<PdfSourcePage>): OcrUiState.BatchDone {
         val combined = pages.joinToString("\n\n") { it.text }
-        // Tags from all pages go on one line, each once.
-        _state.value = OcrUiState.BatchDone(pages, if (settings.value.tagsOnly) HashTags.join(combined) else combined)
+        // Not to be stopped halfway: the pages' own records go away in the same step.
+        val record = if (pages.size < 2) null else withContext(NonCancellable + historyIo) {
+            runCatching { history.merge(pages.map { it.historyId }, pages.map { it.text }, combined) }
+                .onFailure { Log.e(TAG, "Joining the pages failed", it) }.getOrNull()
+        }
+        refreshHistory()
+        val tagsOnly = settings.value.tagsOnly
+        return OcrUiState.BatchDone(
+            if (record == null) pages else pages.mapIndexed { i, p -> p.copy(photoFile = record.second[i], historyId = record.first) },
+            // Tags from all pages go on one line, each once.
+            if (tagsOnly) HashTags.join(combined) else combined,
+            historyId = if (record != null) record.first else pages.singleOrNull()?.historyId,
+            tagsOnly = tagsOnly,
+        )
+    }
+
+    /** Takes a page out of the collected ones; its own record stays in history. */
+    fun removeBatchPage(page: PdfSourcePage) = _batchPages.update { it - page }
+
+    fun moveBatchPage(page: PdfSourcePage, by: Int) = _batchPages.update { list ->
+        val from = list.indexOf(page)
+        val to = from + by
+        if (from < 0 || to !in list.indices) list else list.toMutableList().apply { add(to, removeAt(from)) }
     }
 
     fun clearBatch() {
@@ -264,13 +307,13 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
             _pending.update { it + 1 }
             viewModelScope.launch {
                 try {
-                    val done = recognize(bitmap, tagsOnly, waitForSave = true, auto = auto)
+                    val done = recognize(bitmap, tagsOnly, waitForSave = true, trim = false, auto = auto)
                     val text = outputText(done.result, tagsOnly)
                     if (text.isBlank()) {
                         toast(nothingFound(done))
                     } else {
                         val photoFile = done.historyId?.let { HistoryStore.photoFile(getApplication(), it) }
-                        val page = PdfSourcePage(text = text, photoFile = photoFile, scan = PdfScanText.of(done.result))
+                        val page = PdfSourcePage(text = text, photoFile = photoFile, scan = PdfScanText.of(done.result), historyId = done.historyId)
                         var count = 0
                         _batchPages.update { list -> (list + page).also { count = it.size } }
                         toast("${count}번째 페이지 추가됨" + warnings(done))
@@ -526,6 +569,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         bitmap: Bitmap,
         tagsOnly: Boolean,
         waitForSave: Boolean = false,
+        trim: Boolean = true,
         auto: Boolean = false,
         straighten: Boolean = settings.value.straightenPage,
         exactText: String = "",
@@ -550,7 +594,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         )
         if (result.text.isBlank()) return done
         val id = history.newId()
-        val save = saveToHistory(id, photo, result)
+        val save = saveToHistory(id, photo, result.text, result.handwriting, trim = trim)
         if (waitForSave) save.join()
         return done.copy(historyId = id)
     }
@@ -569,9 +613,9 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
     private fun saveToHistory(id: Long, photo: Bitmap, result: OcrResult): Job =
         saveToHistory(id, photo, result.text, result.handwriting)
 
-    private fun saveToHistory(id: Long, photo: Bitmap, text: String, handwriting: Boolean, pages: Int = 1): Job {
+    private fun saveToHistory(id: Long, photo: Bitmap, text: String, handwriting: Boolean, pages: Int = 1, trim: Boolean = true): Job {
         val save = viewModelScope.launch(historyIo, start = CoroutineStart.LAZY) {
-            runCatching { history.save(id, photo, text, handwriting, pages) }.onFailure { Log.e(TAG, "History save failed", it) }
+            runCatching { history.save(id, photo, text, handwriting, pages, trim) }.onFailure { Log.e(TAG, "History save failed", it) }
             _historyItems.value = history.list()
         }
         pendingSaves[id] = save
@@ -633,6 +677,62 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Reads several photos one after the other. While 연속 is on they join the pages collected so far; otherwise
+     * they end on one result screen, whatever is chosen for single photos.
+     */
+    fun processUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        if (uris.size == 1) return processUri(uris[0])
+        if (uris.size > MAX_PHOTOS) toast("한 번에 ${MAX_PHOTOS}장까지 읽어요. 앞의 ${MAX_PHOTOS}장만 읽을게요.")
+        val chosen = uris.take(MAX_PHOTOS)
+        _state.value = OcrUiState.Processing()
+        foreground?.cancel()
+        foreground = viewModelScope.launch {
+            val tagsOnly = settings.value.tagsOnly
+            val pages = mutableListOf<PdfSourcePage>()
+            var broken = 0
+            var empty = 0
+            chosen.forEachIndexed { i, uri ->
+                try {
+                    val bitmap = withContext(Dispatchers.IO) { decode(uri) }
+                    // The screen shows a smaller copy, so the large one can be freed as soon as it is read.
+                    val shown = withContext(Dispatchers.Default) { HistoryStore.scaledForStorage(bitmap) }
+                    _state.value = OcrUiState.Processing(shown, fill = false, page = i + 1, pages = chosen.size)
+                    val done = recognize(bitmap, tagsOnly, waitForSave = true, trim = false)
+                    if (done.result.text.isBlank()) {
+                        empty++
+                    } else {
+                        val file = done.historyId?.let { HistoryStore.photoFile(getApplication(), it) }
+                        pages += PdfSourcePage(done.result.text, file, PdfScanText.of(done.result), done.historyId)
+                    }
+                    setOf(bitmap, done.photo).forEach { if (it !== shown) it.recycle() }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    Log.e(TAG, "Photo ${i + 1} failed", e)
+                    broken++
+                }
+            }
+            val left = listOfNotNull(
+                "${empty}장에서는 글자를 찾지 못했어요.".takeIf { empty > 0 },
+                "${broken}장은 읽지 못했어요.".takeIf { broken > 0 },
+            ).joinToString(" ")
+            _state.value = when {
+                pages.isEmpty() -> OcrUiState.Error(if (broken == chosen.size) "이미지를 열 수 없어요." else "사진에서 글자를 찾지 못했어요.")
+                _batchMode.value -> {
+                    _batchPages.update { it + pages }
+                    toast("${pages.size}장을 모았어요. $left".trim())
+                    OcrUiState.Idle
+                }
+                else -> {
+                    if (left.isNotEmpty()) toast(left)
+                    joined(pages)
+                }
+            }
+        }
+    }
+
     /** A PDF always ends on a result screen, whatever is chosen for photos: it can take a while and hold many pages. */
     private fun processPdf(uri: Uri) {
         _state.value = OcrUiState.Processing()
@@ -684,13 +784,14 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
             }
             val combined = pages.map { it.text }.filter { it.isNotBlank() }.joinToString("\n\n")
             if (combined.isBlank()) return OcrUiState.Error("PDF에서 글자를 찾지 못했어요.")
+            val id = history.newId()
             // One record for the whole PDF, so a long one doesn't push the photos out of the history.
             withContext(Dispatchers.IO) { pages.first().photoFile?.let { HistoryStore.thumbnail(it, HistoryStore.MAX_PHOTO_SIDE) } }
-                ?.let { saveToHistory(history.newId(), it, combined, handwriting, pages = count) }
+                ?.let { saveToHistory(id, it, combined, handwriting, pages = count) }
             val text = if (s.tagsOnly) HashTags.join(combined) else combined
             if (text.isBlank()) toast("# 태그를 찾지 못했어요. 전체 글은 최근 기록에 있어요.")
             if (modelMissing) toast("손글씨로 읽으려면 설정에서 손글씨 인식 파일을 받아 주세요.")
-            return OcrUiState.BatchDone(pages, text, pdfPages = pdf.count)
+            return OcrUiState.BatchDone(pages, text, pdfPages = pdf.count, historyId = id, tagsOnly = s.tagsOnly)
         } finally {
             withContext(NonCancellable + Dispatchers.IO) { pdf.close() }
         }
@@ -730,9 +831,45 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(historyIo) { history.updateText(id, text); refreshHistory() }
     }
 
-    fun deleteHistory(id: Long) {
-        viewModelScope.launch(historyIo) { history.delete(id); refreshHistory() }
+    /** How many records were just deleted and can still be brought back; 0 for none. */
+    private val _deleted = MutableStateFlow(0)
+    val deleted: StateFlow<Int> = _deleted
+    private var forgetDeleted: Job? = null
+
+    fun deleteHistory(ids: Set<Long>) {
+        if (ids.isEmpty()) return
+        forgetDeleted?.cancel()
+        forgetDeleted = viewModelScope.launch {
+            withContext(historyIo) { history.delete(ids) }
+            refreshHistory()
+            _deleted.value = ids.size
+            delay(UNDO_MS)
+            _deleted.value = 0
+            withContext(historyIo) { history.emptyTrash() }
+        }
     }
+
+    fun undoDelete() {
+        if (_deleted.value == 0) return
+        forgetDeleted?.cancel()
+        _deleted.value = 0
+        viewModelScope.launch(historyIo) { history.undoDelete(); refreshHistory() }
+    }
+
+    fun labelHistory(ids: Set<Long>, label: String, on: Boolean) {
+        viewModelScope.launch(historyIo) { history.setLabel(ids, label, on); refreshHistory() }
+    }
+
+    /** The pages of a record, for saving it as a file. */
+    suspend fun historyPages(item: HistoryItem): List<PdfSourcePage> = withContext(historyIo) {
+        val texts = history.pageTexts(item.id)
+        if (item.photos.isEmpty() || texts.size != item.photos.size) listOf(PdfSourcePage(item.text, item.photo.takeIf { item.pages == 1 }))
+        else item.photos.zip(texts) { photo, text -> PdfSourcePage(text, photo) }
+    }
+
+    /** Where the lines are on a saved photo: only the text is kept with it, so it is read again. */
+    suspend fun readPieces(photo: Bitmap, handwriting: Boolean): List<OcrPiece> =
+        read(photo, settings.value.language, if (handwriting) ReadMode.HANDWRITING else ReadMode.PRINT, tagsOnly = false).result.pieces
 
     fun togglePinHistory(id: Long) {
         viewModelScope.launch(historyIo) { history.togglePin(id); refreshHistory() }
@@ -801,5 +938,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         const val MAX_PENDING = 3
         const val MAX_IMPORT_SIDE = 4096
         const val BOARD_SIDE = 2560
+        /** How long deleted records can be brought back. */
+        const val UNDO_MS = 8_000L
     }
 }

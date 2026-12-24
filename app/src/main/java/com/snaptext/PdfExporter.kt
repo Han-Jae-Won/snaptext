@@ -32,6 +32,8 @@ data class PdfSourcePage(
     val photoFile: File?,
     /** What was read from the photo and where, so its text can be searched and copied in the PDF. */
     val scan: PdfScanText? = null,
+    /** The history record of this page alone. */
+    val historyId: Long? = null,
 )
 
 /** Lines of text with their boxes, in pixels of an image [width] x [height]. */

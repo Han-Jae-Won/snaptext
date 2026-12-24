@@ -146,9 +146,9 @@ fun rememberSpeaker(): Speaker {
 
 // ---------------------------------------------------------------- Translate
 
-private data class Lang(val code: String, val label: String)
+internal data class Lang(val code: String, val label: String)
 
-private val targets = listOf(
+internal val targets = listOf(
     Lang(TranslateLanguage.KOREAN, "한국어"),
     Lang(TranslateLanguage.ENGLISH, "English"),
     Lang(TranslateLanguage.JAPANESE, "日本語"),

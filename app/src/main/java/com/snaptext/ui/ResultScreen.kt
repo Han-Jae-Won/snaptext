@@ -45,7 +45,9 @@ import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.SaveAlt
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SelectAll
+import androidx.compose.material.icons.outlined.GTranslate
 import androidx.compose.material.icons.outlined.Translate
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.WrapText
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
@@ -150,6 +152,10 @@ fun ResultScreen(
     var tagsOnly by remember(r) { mutableStateOf(initialTagsOnly) }
     val initialText = remember(r) { if (initialTagsOnly) HashTags.join(r.text) else r.text }
     var text by remember(r) { mutableStateOf(initialText) }
+    /** [text] was typed in since it last came from the photo. */
+    var edited by remember(r) { mutableStateOf(false) }
+    /** Typed text has already replaced the text in history. */
+    var keptEdit by remember(r) { mutableStateOf(false) }
     // "부분 선택": an adjustable frame in image pixels; only the lines inside it are kept.
     var crop by remember(r) { mutableStateOf<Rect?>(null) }
     var cropHandle by remember { mutableStateOf(CropHandle.NONE) }
@@ -163,12 +169,29 @@ fun ResultScreen(
     var showTranslate by remember { mutableStateOf(false) }
     var showAmounts by remember { mutableStateOf(false) }
     var showNouns by remember { mutableStateOf(false) }
+    var showRedact by remember { mutableStateOf(false) }
+    var showPhotoTranslation by remember { mutableStateOf(false) }
     var extra by remember { mutableStateOf<Extra?>(null) }
     var chatOpen by remember { mutableStateOf(false) }
     val chat = rememberChatSession(s.historyId)
     val speaker = rememberSpeaker()
     val image = remember(s.photo) { s.photo.asImageBitmap() }
     val accent = MaterialTheme.colorScheme.primary
+
+    // History keeps the whole text of the photo, so a tag list never replaces it.
+    fun textUsed(used: String) { if (!tagsOnly) onTextUsed(used) }
+    fun keepEdit(typed: String) {
+        if (tagsOnly) return
+        keptEdit = true
+        onTextUsed(typed)
+    }
+    KeepEdits(text, edited, ::keepEdit)
+    /** Shows a text made by the app. What was typed before is kept in history first. */
+    fun show(next: String) {
+        if (edited && text.isNotBlank()) keepEdit(text)
+        edited = false
+        text = next
+    }
 
     fun recompute(nextSelected: Set<Int>, nextMerge: Boolean) {
         selected = nextSelected
@@ -177,7 +200,7 @@ fun ResultScreen(
             pieces.filterIndexed { i, _ -> i in nextSelected }.map { it.box to it.text },
             mergeParagraphs = nextMerge,
         ).trim()
-        text = if (tagsOnly) HashTags.join(full) else full
+        show(if (tagsOnly) HashTags.join(full) else full)
     }
     fun showTags(on: Boolean) {
         // The first time, the photo is read again more carefully: a plain reading often misses a #.
@@ -186,14 +209,10 @@ fun ResultScreen(
             onReRecognize(s.language, true, ReadMode.PRINT)
             return
         }
+        if (edited && text.isNotBlank()) keepEdit(text)
+        edited = false
         tagsOnly = on
         recompute(selected, mergeParagraphs)
-    }
-    // History keeps the whole text of the photo, so a tag list never replaces it.
-    fun textUsed(used: String) { if (!tagsOnly) onTextUsed(used) }
-    fun retake() {
-        if (!tagsOnly && text != initialText && text.isNotBlank()) onTextUsed(text)
-        onRetake()
     }
 
     val allSelected = pieces.isNotEmpty() && selected.size == pieces.size
@@ -475,7 +494,10 @@ fun ResultScreen(
                                     selected = pieces.indices.toSet()
                                     mergeParagraphs = initialMergeParagraphs
                                     tagsOnly = initialTagsOnly
+                                    edited = false
                                     text = initialText
+                                    if (keptEdit) onTextUsed(r.text)
+                                    keptEdit = false
                                 },
                             )
                         }
@@ -506,6 +528,13 @@ fun ResultScreen(
                                 leadingIcon = { Icon(Icons.Outlined.Translate, contentDescription = null) },
                                 onClick = { showMenu = false; showTranslate = true },
                             )
+                        }
+                        if (pieces.isNotEmpty()) PhotoToolItems(
+                            enabled = !s.reRecognizing,
+                            onTranslate = { showMenu = false; showPhotoTranslation = true },
+                            onRedact = { showMenu = false; showRedact = true },
+                        )
+                        if (text.isNotBlank()) {
                             DropdownMenuItem(
                                 text = { Text(if (speaker.speaking) "읽기 멈춤" else "소리로 읽기") },
                                 leadingIcon = {
@@ -551,7 +580,7 @@ fun ResultScreen(
                 OutlinedTextField(
                     colors = fieldColors(),
                     value = text,
-                    onValueChange = { text = it },
+                    onValueChange = { if (it != text) edited = true; text = it },
                     modifier = Modifier.fillMaxWidth().weight(1f),
                     textStyle = ReadingText,
                     placeholder = if (tagsOnly) {
@@ -581,7 +610,7 @@ fun ResultScreen(
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                QuietButton(onClick = { retake() }, modifier = Modifier.weight(1f)) { Text("다시 찍기") }
+                QuietButton(onClick = onRetake, modifier = Modifier.weight(1f)) { Text("다시 찍기") }
                 QuietButton(
                     onClick = { textUsed(text); onSendToPc(text); sent() },
                     enabled = canUse,
@@ -598,7 +627,7 @@ fun ResultScreen(
             layoutTable = {
                 joinLinesAsTable(pieces.filterIndexed { i, _ -> i in selected }.map { it.box to it.text })
             },
-            onApply = { text = it },
+            onApply = ::show,
             onClose = { chatOpen = false },
         )
     }
@@ -617,13 +646,13 @@ fun ResultScreen(
     if (showTranslate) {
         TranslateDialog(
             sourceText = text,
-            onApply = { translated -> text = translated },
+            onApply = ::show,
             onDismiss = { showTranslate = false },
         )
     }
 
     if (showAmounts) AmountDialog(text = text, onDismiss = { showAmounts = false })
-    if (showNouns) NounsDialog(text = text, onApply = { text = it }, onDismiss = { showNouns = false })
+    if (showNouns) NounsDialog(text = text, onApply = ::show, onDismiss = { showNouns = false })
     extra?.let { open ->
         ExtraTools(
             open = open,
@@ -634,9 +663,35 @@ fun ResultScreen(
             historyId = s.historyId,
             frame = crop,
             onReadBoard = { onReadBoard(crop) },
-            onApply = { text = it },
+            onApply = ::show,
         )
     }
+    if (showRedact) {
+        RedactScreen(
+            photo = s.photo,
+            text = if (hardToRead && !showGuess) "" else text,
+            readPieces = { pieces },
+            onClose = { showRedact = false },
+        )
+    }
+    if (showPhotoTranslation) PhotoTranslateScreen(s.photo, readPieces = { pieces }, onClose = { showPhotoTranslation = false })
+}
+
+/** The menu items that work on the photo itself, in a result and in history. */
+@Composable
+internal fun PhotoToolItems(enabled: Boolean, onTranslate: () -> Unit, onRedact: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text("사진 위에 번역") },
+        enabled = enabled,
+        leadingIcon = { Icon(Icons.Outlined.GTranslate, contentDescription = null) },
+        onClick = onTranslate,
+    )
+    DropdownMenuItem(
+        text = { Text("개인정보 가리기") },
+        enabled = enabled,
+        leadingIcon = { Icon(Icons.Outlined.VisibilityOff, contentDescription = null) },
+        onClick = onRedact,
+    )
 }
 
 /**
@@ -717,15 +772,18 @@ private fun HardToRead(onShow: () -> Unit, modifier: Modifier = Modifier) {
 fun BatchResultScreen(
     s: OcrUiState.BatchDone,
     onClose: () -> Unit,
+    onTextUsed: (String) -> Unit = {},
     onSendToPc: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     var text by remember(s) { mutableStateOf(s.combinedText) }
+    var edited by remember(s) { mutableStateOf(false) }
+    KeepEdits(text, edited && !s.tagsOnly, onTextUsed)
     var showSaveDialog by remember { mutableStateOf(false) }
 
     ScreenSurface(Modifier.imePadding()) {
         val title = when (val total = s.pdfPages) {
-            null -> "연속 촬영 결과 (${s.pageCount}장)"
+            null -> "합친 결과 (${s.pageCount}장)"
             s.pageCount -> "PDF 결과 (${total}쪽)"
             else -> "PDF 결과 (${total}쪽 중 앞 ${s.pageCount}쪽)"
         }
@@ -734,7 +792,7 @@ fun BatchResultScreen(
             OutlinedTextField(
                 colors = fieldColors(),
                 value = text,
-                onValueChange = { text = it },
+                onValueChange = { if (it != text) edited = true; text = it },
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 textStyle = ReadingText,
             )
@@ -781,7 +839,7 @@ fun BatchResultScreen(
 
 /** Saves the result as a text file or a PDF into a folder the user picks, or shares that file. */
 @Composable
-private fun SaveDialog(
+internal fun SaveDialog(
     pages: List<PdfSourcePage>,
     editedText: String,
     textEdited: Boolean,
