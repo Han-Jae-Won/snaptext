@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Home screen widget: the same neutrals as ui/theme/Theme.kt -->
+<resources>
+    <color name="widget_paper">#FFFFFFFF</color>
+    <color name="widget_line">#FFE7E7E5</color>
+    <color name="widget_ink">#FF1A1A1A</color>
+    <color name="widget_ink_soft">#FF6B6B6B</color>
+</resources>

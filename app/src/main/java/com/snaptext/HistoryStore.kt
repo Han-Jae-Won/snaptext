@@ -26,6 +26,7 @@ data class HistoryItem(
 
 /** Keeps captures (photo + text) in the app's private storage. */
 class HistoryStore(context: Context) {
+    private val settings = SettingsRepository.get(context).settings
     private val dir = File(context.filesDir, "history").apply { mkdirs() }
     private val pinnedFile = File(dir, "pinned.txt")
 
@@ -149,12 +150,48 @@ class HistoryStore(context: Context) {
         if (pinned.remove(id)) writePinnedLocked(pinned)
     }
 
+    /** Deletes the oldest records over the limit the user chose. */
+    fun trim() = synchronized(lock) { trimLocked() }
+
     private fun trimLocked() {
-        listLocked().filterNot { it.pinned }.drop(MAX_ITEMS).forEach { deleteLocked(it.id) }
+        val limit = settings.value.historyLimit
+        if (limit > 0) overLimit(listLocked(), limit).forEach { deleteLocked(it.id) }
+    }
+
+    /** The list of pinned records, for a backup. */
+    fun pins(): String? = synchronized(lock) { pinnedFile.takeIf { it.exists() }?.readText() }
+
+    /** Hands the files of every record to [use], one at a time, so saving a new photo never waits long. */
+    fun eachFile(use: (File) -> Unit) {
+        val names = synchronized(lock) { dir.list().orEmpty().filter(Backup::isHistoryFile) }
+        for (name in names.sorted()) synchronized(lock) { File(dir, name).takeIf { it.isFile }?.let(use) }
+    }
+
+    /** Takes in the records unpacked to [from]; those already here stay as they are. Returns how many are new. */
+    fun restore(from: File): Int = synchronized(lock) {
+        val files = from.listFiles().orEmpty().filter { Backup.isHistoryFile(it.name) }
+        val pins = File(from, pinnedFile.name).takeIf { it.exists() }?.readLines().orEmpty().mapNotNull { it.trim().toLongOrNull() }
+        val pinned = readPinnedLocked()
+        var added = 0
+        files.groupBy { it.name.substringBefore('.') }.forEach { (id, own) ->
+            val photo = own.firstOrNull { it.name == "$id.jpg" } ?: return@forEach
+            if (File(dir, photo.name).exists()) return@forEach
+            // The photo goes last: a record without one is not listed.
+            for (f in own - photo + photo) f.copyTo(File(dir, f.name), overwrite = true)
+            if (id.toLong() in pins) pinned += id.toLong()
+            added++
+        }
+        writePinnedLocked(pinned)
+        added
     }
 
     companion object {
-        const val MAX_ITEMS = 200
+        /** From this many on, the user is asked whether to keep them all. */
+        const val ASK_FROM = 200
+
+        /** The oldest of [items] (newest first) that don't fit in [limit]; pinned ones don't count. */
+        fun overLimit(items: List<HistoryItem>, limit: Int) = items.filterNot { it.pinned }.drop(limit)
+
         /** Long side of saved photos: plenty to read and re-recognise text, about a third of the camera's size. */
         const val MAX_PHOTO_SIDE = 2048
         private val lock = Any()

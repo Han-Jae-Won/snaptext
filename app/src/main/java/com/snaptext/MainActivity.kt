@@ -36,6 +36,11 @@ object LaunchAction {
     const val ACTION_SCAN = "com.snaptext.action.SCAN"
     const val ACTION_QUICK_COPY = "com.snaptext.action.QUICK_COPY"
     const val ACTION_OPEN_GALLERY = "com.snaptext.action.OPEN_GALLERY"
+    const val ACTION_FIND = "com.snaptext.action.FIND"
+    // From the widget and the reminders: a shelf of "모음".
+    const val ACTION_QUOTES = "com.snaptext.action.QUOTES"
+    const val ACTION_QUIZ = "com.snaptext.action.QUIZ"
+    const val ACTION_COUPONS = "com.snaptext.action.COUPONS"
 
     val pending = MutableStateFlow<String?>(null)
 }
@@ -50,6 +55,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) handleIntent(intent)
         val repo = SettingsRepository.get(this)
+        // An app that was stopped by hand lost its alarm.
+        Reminders.schedule(this)
         setContent {
             val settings by repo.settings.collectAsStateWithLifecycle()
             val dark = when (settings.theme) {
@@ -82,6 +89,10 @@ class MainActivity : ComponentActivity() {
             LaunchAction.ACTION_SCAN,
             LaunchAction.ACTION_QUICK_COPY,
             LaunchAction.ACTION_OPEN_GALLERY,
+            LaunchAction.ACTION_FIND,
+            LaunchAction.ACTION_QUOTES,
+            LaunchAction.ACTION_QUIZ,
+            LaunchAction.ACTION_COUPONS,
             -> LaunchAction.pending.value = intent.action
         }
     }

@@ -10,6 +10,7 @@ import android.util.Log
 import androidx.compose.ui.geometry.Rect
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.snaptext.Backup
 import com.snaptext.HandwritingModel
 import com.snaptext.HashTags
 import com.snaptext.HistoryItem
@@ -111,6 +112,8 @@ internal fun cropped(src: Bitmap, frame: Rect?, maxSide: Int): Bitmap {
     if (longest <= maxSide) return part
     return ImageQuality.scaledSmooth(part, maxSide.toFloat() / longest).also { if (part !== src) part.recycle() }
 }
+
+private const val CHECK_SPACE = "폰의 저장 공간을 확인해 주세요."
 
 class OcrViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -733,6 +736,50 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
 
     fun togglePinHistory(id: Long) {
         viewModelScope.launch(historyIo) { history.togglePin(id); refreshHistory() }
+    }
+
+    /** Keeps the newest [limit] records from now on (0: all of them). */
+    fun setHistoryLimit(limit: Int) {
+        updateSettings { it.copy(historyLimit = limit, historyLimitChosen = true) }
+        viewModelScope.launch(historyIo) { history.trim(); refreshHistory() }
+    }
+
+    /** What the backup is doing, or null. It goes on when the settings are closed. */
+    private val _backupWork = MutableStateFlow<String?>(null)
+    val backupWork: StateFlow<String?> = _backupWork
+
+    private fun backupWork(what: String, failed: String, block: suspend () -> String) {
+        if (_backupWork.value != null) return
+        _backupWork.value = what
+        viewModelScope.launch {
+            val message = try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Backup.NotABackup) {
+                "스냅텍스트 백업 파일이 아니거나 망가진 파일이에요."
+            } catch (e: Throwable) {
+                Log.e(TAG, "Backup failed", e)
+                failed
+            } finally {
+                _backupWork.value = null
+            }
+            android.widget.Toast.makeText(getApplication(), message, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
+
+    fun saveBackup(to: Uri) = backupWork("백업 파일을 만드는 중…", "백업하지 못했어요. $CHECK_SPACE") {
+        if (Backup.save(getApplication(), to)) "백업 파일을 저장했어요." else "백업하지 못했어요. $CHECK_SPACE"
+    }
+
+    fun restoreBackup(from: Uri) = backupWork("백업을 불러오는 중…", "다 불러오지 못했어요. $CHECK_SPACE") {
+        val back = try {
+            Backup.restore(getApplication(), from)
+        } finally {
+            refreshHistory()
+        }
+        if (back.records + back.collected == 0) "새로 불러올 것이 없어요. 이미 모두 있어요."
+        else "불러왔어요 · 기록 ${back.records}개, 모음 ${back.collected}개"
     }
 
     private fun refreshHistory() {

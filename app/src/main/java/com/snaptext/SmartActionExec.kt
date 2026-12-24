@@ -47,9 +47,12 @@ fun SmartActions.execute(context: Context, action: SmartAction) {
                 date.atStartOfDay(zone)
             }
             val startMs = start.toInstant().toEpochMilli()
+            // An all-day event ends at the start of the day after its last one.
+            val endMs = if (time != null) startMs + 3_600_000L else (e["end"]?.let(LocalDate::parse) ?: date)
+                .plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
             val intent = Intent(Intent.ACTION_INSERT, CalendarContract.Events.CONTENT_URI).apply {
                 putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, startMs)
-                putExtra(CalendarContract.EXTRA_EVENT_END_TIME, startMs + if (time != null) 3_600_000L else 86_400_000L)
+                putExtra(CalendarContract.EXTRA_EVENT_END_TIME, endMs)
                 if (time == null) putExtra(CalendarContract.EXTRA_EVENT_ALL_DAY, true)
                 putExtra(CalendarContract.Events.TITLE, e["title"].orEmpty())
             }
