@@ -137,7 +137,7 @@ internal fun around(parts: List<TextDiff.Part>, index: Int): List<TextDiff.Part>
     fun line(s: String) = s.replace(Regex("\\s+"), " ")
     val left = parts.getOrNull(first - 1)?.takeIf { it.kind == TextDiff.Kind.SAME }?.let {
         val all = line(it.text)
-        it.copy(text = if (all.length > CONTEXT) "…" + all.takeLast(CONTEXT) else all)
+        it.copy(text = (if (all.length > CONTEXT) "…" else "") + all.takeLast(CONTEXT).trimStart())
     }
     val right = parts.getOrNull(last + 1)?.takeIf { it.kind == TextDiff.Kind.SAME }?.let {
         val all = line(it.text)
