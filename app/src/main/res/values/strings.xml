@@ -8,4 +8,9 @@
     <string name="shortcut_quick_copy_long">찍자마자 클립보드 복사</string>
     <string name="shortcut_gallery_short">갤러리 읽기</string>
     <string name="shortcut_gallery_long">갤러리 사진에서 글자 읽기</string>
+    <string name="shortcut_find_short">글자 찾기</string>
+    <string name="shortcut_find_long">카메라로 낱말 찾기</string>
+    <string name="widget_quote_label">오늘의 문장</string>
+    <string name="widget_quote_description">모아 둔 책 문장을 하루에 하나씩 보여 줘요</string>
+    <string name="widget_quote_empty">책 문장을 모으면 하루에 하나씩 여기에 나와요.</string>
 </resources>

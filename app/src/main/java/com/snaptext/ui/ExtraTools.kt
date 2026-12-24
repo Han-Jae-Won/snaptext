@@ -19,6 +19,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.automirrored.outlined.StickyNote2
+import androidx.compose.material.icons.outlined.ConfirmationNumber
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.FormatQuote
 import androidx.compose.material.icons.outlined.Quiz
@@ -77,7 +78,7 @@ import java.time.YearMonth
 import java.time.ZoneOffset
 
 /** What "활용하기" on the result screen is showing. */
-enum class Extra { CHOOSE, SIGNATURE, BOARD, QUOTES, RECEIPT, QUIZ, COLLECTION }
+enum class Extra { CHOOSE, SIGNATURE, BOARD, QUOTES, RECEIPT, QUIZ, COUPON, COLLECTION }
 
 internal fun LocalDate.label() = "$year. $monthValue. $dayOfMonth."
 
@@ -101,6 +102,7 @@ fun ExtraTools(
         Extra.QUOTES -> QuotesDialog(text, onDismiss = close)
         Extra.RECEIPT -> ReceiptDialog(text, historyId, onDismiss = close)
         Extra.QUIZ -> QuizDialog(text, onDismiss = close)
+        Extra.COUPON -> CouponDialog(text, photo, start = null, onDismiss = close)
         Extra.COLLECTION -> CollectionScreen(onClose = close)
     }
 }
@@ -117,6 +119,7 @@ private fun ChooseDialog(hasText: Boolean, onOpen: (Extra?) -> Unit, onDismiss: 
                 item { Choice(Icons.Outlined.FormatQuote, "책 문장 모으기", "고른 문장을 날짜와 함께", hasText) { onOpen(Extra.QUOTES) } }
                 item { Choice(Icons.AutoMirrored.Outlined.ReceiptLong, "가계부에 적기", "영수증 금액과 날짜를 월별로", hasText) { onOpen(Extra.RECEIPT) } }
                 item { Choice(Icons.Outlined.Quiz, "퀴즈 카드", "글을 빈칸 문제로", hasText) { onOpen(Extra.QUIZ) } }
+                item { Choice(Icons.Outlined.ConfirmationNumber, "쿠폰 지킴이", "기한이 끝나기 전에 알림") { onOpen(Extra.COUPON) } }
             }
         },
         confirmButton = { QuietButton(onClick = { onOpen(Extra.COLLECTION) }) { Text("모음 보기") } },
@@ -387,7 +390,7 @@ internal fun ExpenseDialog(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DayPicker(day: LocalDate, onPick: (LocalDate) -> Unit, onDismiss: () -> Unit) {
+internal fun DayPicker(day: LocalDate, onPick: (LocalDate) -> Unit, onDismiss: () -> Unit) {
     // The picker counts in UTC days.
     val state = rememberDatePickerState(initialSelectedDateMillis = day.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
     val c = MaterialTheme.colorScheme

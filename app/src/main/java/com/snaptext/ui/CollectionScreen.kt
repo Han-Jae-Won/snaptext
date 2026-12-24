@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -48,6 +49,9 @@ import com.snaptext.Expense
 import com.snaptext.Quiz
 import com.snaptext.QuizDeck
 import com.snaptext.Quote
+import com.snaptext.QuoteWidget
+import com.snaptext.Review
+import com.snaptext.SettingsRepository
 import com.snaptext.ShareHelper
 import com.snaptext.ui.theme.AppCard
 import com.snaptext.ui.theme.ButtonLabel
@@ -60,26 +64,39 @@ import com.snaptext.ui.theme.ScreenTitle
 import com.snaptext.ui.theme.SecondaryButton
 import com.snaptext.ui.theme.Space
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import java.time.YearMonth
 
-private enum class Shelf(val label: String) { QUOTES("책 문장"), LEDGER("가계부"), QUIZ("퀴즈") }
+enum class Shelf(val label: String) { QUOTES("책 문장"), LEDGER("가계부"), QUIZ("퀴즈"), COUPON("쿠폰") }
 
-/** Everything collected with "활용하기": book sentences, the ledger, and quiz cards. */
+/** Everything collected with "활용하기": book sentences, the ledger, quiz cards and coupons. */
 @Composable
-fun CollectionScreen(onClose: () -> Unit) {
+fun CollectionScreen(start: Shelf? = null, onClose: () -> Unit) {
     val context = LocalContext.current
     val store = remember { CollectionStore.get(context) }
     val quotes by store.quotes.items.collectAsStateWithLifecycle()
     val expenses by store.expenses.items.collectAsStateWithLifecycle()
     val decks by store.decks.items.collectAsStateWithLifecycle()
-    var chosen by remember { mutableStateOf<Shelf?>(null) }
+    val coupons by store.coupons.items.collectAsStateWithLifecycle()
+    var chosen by remember(start) { mutableStateOf(start) }
     // Opens where something was added last.
     val shelf = chosen ?: listOf(
         Shelf.QUOTES to quotes.firstOrNull()?.id, Shelf.LEDGER to expenses.firstOrNull()?.id, Shelf.QUIZ to decks.firstOrNull()?.id,
+        Shelf.COUPON to coupons.firstOrNull()?.id,
     ).maxBy { it.second ?: 0L }.first
     var playing by remember { mutableStateOf<Long?>(null) }
     decks.firstOrNull { it.id == playing }?.let { deck ->
         QuizScreen(deck, store, onClose = { playing = null })
+        return
+    }
+    var drawing by remember { mutableStateOf<Quote?>(null) }
+    drawing?.let { quote ->
+        QuoteCardScreen(quote, onClose = { drawing = null })
+        return
+    }
+    var showing by remember { mutableStateOf<Long?>(null) }
+    coupons.firstOrNull { it.id == showing }?.let { coupon ->
+        CouponScreen(coupon, store, onClose = { showing = null })
         return
     }
     BackHandler(onBack = onClose)
@@ -89,9 +106,14 @@ fun CollectionScreen(onClose: () -> Unit) {
             Shelf.entries.forEach { ChoiceChip(selected = it == shelf, onClick = { chosen = it }, label = { Text(it.label) }) }
         }
         when (shelf) {
-            Shelf.QUOTES -> QuoteList(quotes, store)
+            Shelf.QUOTES -> QuoteList(quotes, store, onDraw = { drawing = it })
             Shelf.LEDGER -> Ledger(expenses, store)
             Shelf.QUIZ -> DeckList(decks, store, onPlay = { playing = it.id })
+            Shelf.COUPON -> if (coupons.isEmpty()) {
+                Empty("쿠폰이나 기프티콘을 찍거나 불러온 다음, 결과 화면의 ··· 메뉴에서 \"활용하기\", \"쿠폰 지킴이\"를 눌러 보세요.")
+            } else {
+                CouponList(coupons, onOpen = { showing = it.id })
+            }
         }
     }
 }
@@ -115,7 +137,7 @@ private fun SmallIcon(icon: ImageVector, label: String, onClick: () -> Unit) {
 
 /** Nothing here can be brought back, so deleting asks first. */
 @Composable
-private fun ConfirmDelete(what: String, onDismiss: () -> Unit, delete: suspend () -> Boolean) {
+internal fun ConfirmDelete(what: String, onDismiss: () -> Unit, delete: suspend () -> Boolean) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     AlertDialog(
@@ -142,14 +164,25 @@ private fun Quote.source() = listOf(book, date.label()).filter { it.isNotEmpty()
 private fun Quote.asText() = if (book.isEmpty()) text else "$text\n- $book"
 
 @Composable
-private fun QuoteList(quotes: List<Quote>, store: CollectionStore) {
+private fun QuoteList(quotes: List<Quote>, store: CollectionStore, onDraw: (Quote) -> Unit) {
     val context = LocalContext.current
     var deleting by remember { mutableStateOf<Quote?>(null) }
+    val canAddWidget = remember { QuoteWidget.canAdd(context) }
     if (quotes.isEmpty()) {
         Empty("마음에 드는 문장을 찍고, 결과 화면의 ··· 메뉴에서 \"활용하기\", \"책 문장 모으기\"를 눌러 보세요.")
         return
     }
     LazyColumn(contentPadding = listPadding, verticalArrangement = Arrangement.spacedBy(Space.item)) {
+        if (canAddWidget) {
+            item(key = "widget") {
+                AppCard {
+                    Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("홈 화면에서 하루 한 문장씩 볼 수 있어요.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        QuietButton(onClick = { QuoteWidget.add(context) }) { Text("위젯 놓기") }
+                    }
+                }
+            }
+        }
         items(quotes, key = { it.id }) { q ->
             AppCard {
                 Text(q.text, style = ReadingText, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
@@ -162,6 +195,7 @@ private fun QuoteList(quotes: List<Quote>, store: CollectionStore) {
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
+                    SmallIcon(Icons.Outlined.Image, "문장 카드 만들기") { onDraw(q) }
                     SmallIcon(Icons.Outlined.ContentCopy, "복사") { ShareHelper.copyToClipboard(context, q.asText(), "문장을 복사했어요.") }
                     SmallIcon(Icons.Outlined.Share, "공유") { ShareHelper.openShareSheet(context, q.asText()) }
                     SmallIcon(Icons.Outlined.Delete, "삭제") { deleting = q }
@@ -246,14 +280,22 @@ private fun DeckList(decks: List<QuizDeck>, store: CollectionStore, onPlay: (Qui
         Empty("외울 글을 찍고, 결과 화면의 ··· 메뉴에서 \"활용하기\", \"퀴즈 카드\"를 눌러 보세요.")
         return
     }
+    val context = LocalContext.current
+    val repo = remember { SettingsRepository.get(context) }
+    val settings by repo.settings.collectAsStateWithLifecycle()
+    val today = LocalDate.now()
     LazyColumn(contentPadding = listPadding, verticalArrangement = Arrangement.spacedBy(Space.item)) {
+        item(key = "offer") {
+            ReminderOffer(settings.quizReminder, "복습할 날에 알려 드릴까요?") { repo.update { it.copy(quizReminder = true) } }
+        }
         items(decks, key = { it.id }) { deck ->
             AppCard(Modifier.clickable { onPlay(deck) }) {
                 Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(deck.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            "${deck.date.label()} · ${deck.cards.size}장 중 ${deck.cards.count { it.known }}장 외움",
+                            "${deck.date.label()} · ${deck.cards.size}장 중 ${deck.cards.count { it.known }}장 외움" +
+                                Review.dueCount(deck, today).let { if (it > 0) " · 오늘 복습 ${it}장" else "" },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -272,9 +314,12 @@ private fun QuizScreen(deck: QuizDeck, store: CollectionStore, onClose: () -> Un
     BackHandler(onBack = onClose)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    // The cards of this round: those not known yet, or all of them once everything is.
-    fun unknown() = deck.cards.indices.filterNot { deck.cards[it].known }
-    var round by remember { mutableStateOf(unknown().ifEmpty { deck.cards.indices.toList() }) }
+    // The cards of this round: those to go over today, or else those not known yet, or else all of them.
+    var round by remember {
+        val today = LocalDate.now()
+        val due = deck.cards.indices.filter { Review.isDue(deck.cards[it], deck.date, today) }
+        mutableStateOf(due.ifEmpty { deck.cards.indices.filterNot { deck.cards[it].known } }.ifEmpty { deck.cards.indices.toList() })
+    }
     var at by remember { mutableIntStateOf(0) }
     var right by remember { mutableIntStateOf(0) }
     var open by remember { mutableStateOf(false) }
@@ -283,7 +328,7 @@ private fun QuizScreen(deck: QuizDeck, store: CollectionStore, onClose: () -> Un
 
     fun answer(known: Boolean) {
         val i = round[at]
-        cards = cards.toMutableList().also { it[i] = it[i].copy(known = known) }
+        cards = cards.toMutableList().also { it[i] = Review.answered(it[i], known, LocalDate.now()) }
         val changed = deck.copy(cards = cards)
         scope.launch { if (!store.decks.put(changed)) toast(context, SAVE_FAILED) }
         if (known) right++
@@ -322,6 +367,13 @@ private fun QuizScreen(deck: QuizDeck, store: CollectionStore, onClose: () -> Un
                         )
                     } else {
                         Text("${round.size}장 중 ${right}장 맞혔어요", style = MaterialTheme.typography.titleLarge)
+                        cards.mapNotNull { it.due }.minOrNull()?.let { next ->
+                            Text(
+                                "다음 복습은 ${next.label()}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }

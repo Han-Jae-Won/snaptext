@@ -70,6 +70,45 @@ class SmartActionsTest {
         assertEquals("14:00", b.extras["time"])
     }
 
+    private fun events(text: String, today: java.time.LocalDate) =
+        SmartActions.extract(text, today = today).filter { it.type == SmartActionType.EVENT }
+
+    @Test
+    fun aDateWithoutAYearIsTheNextOne() {
+        val today = java.time.LocalDate.of(2026, 12, 24)
+        assertEquals("2027-01-05", events("개학 안내\n1월 5일 09:00", today).single().extras["date"])
+        // A few days ago is still this year's.
+        assertEquals("2026-12-20", events("12월 20일 회의", today).single().extras["date"])
+        assertEquals("2026-12-24", events("12월 24일", today).single().extras["date"])
+        // The weekday settles it: 5 October was a Monday in 2026 and is a Tuesday in 2027.
+        assertEquals("2026-10-05", events("10월 5일(월)", today).single().extras["date"])
+        assertEquals("2027-10-05", events("10월 5일 화요일", today).single().extras["date"])
+        // Not misread as a weekday: "일" of the next word.
+        assertEquals("2027-01-05", events("1월 5일 월급날", today).single().extras["date"])
+        // 29 February only exists in 2028.
+        assertTrue(events("2월 29일", today).isEmpty())
+    }
+
+    @Test
+    fun everyDateOfANoticeIsAnEvent() {
+        val today = java.time.LocalDate.of(2026, 12, 24)
+        val all = events("겨울 일정 안내\n1월 5일(화) 개학식 09:00\n1월 12일 오후 2시 신체검사\n2월 3일 ~ 2월 5일 졸업 여행\n발행일 2026.12.01", today)
+        assertEquals(listOf("2027-01-05", "2027-01-12", "2027-02-03"), all.map { it.extras["date"] })
+        assertEquals(listOf("개학식", "신체검사", "졸업 여행"), all.map { it.extras["title"] })
+        assertEquals(listOf("09:00", "14:00", null), all.map { it.extras["time"] })
+        assertEquals("2027-02-05", all[2].extras["end"])
+        assertEquals("일정 · 2027년 1월 5일 09:00 개학식", all[0].label)
+    }
+
+    @Test
+    fun timesBelongToTheirOwnDate() {
+        val today = java.time.LocalDate.of(2026, 3, 1)
+        val all = events("3월 5일 10시, 3월 6일 오전 12시 30분", today)
+        assertEquals(listOf("10:00", "00:30"), all.map { it.extras["time"] })
+        // Only past dates: the first one, as a last resort.
+        assertEquals(listOf("2025-05-01"), events("2025.05.01 / 2025.06.01", today).map { it.extras["date"] })
+    }
+
     @Test
     fun readsAddressParcelAndWifi() {
         val text = """

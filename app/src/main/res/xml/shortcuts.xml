@@ -33,4 +33,15 @@
             android:targetPackage="com.snaptext"
             android:targetClass="com.snaptext.MainActivity" />
     </shortcut>
+    <shortcut
+        android:shortcutId="find"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_find_short"
+        android:shortcutLongLabel="@string/shortcut_find_long">
+        <intent
+            android:action="com.snaptext.action.FIND"
+            android:targetPackage="com.snaptext"
+            android:targetClass="com.snaptext.MainActivity" />
+    </shortcut>
 </shortcuts>
