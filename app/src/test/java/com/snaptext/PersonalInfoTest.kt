@@ -75,4 +75,15 @@ class PersonalInfoTest {
         val a = PersonalInfo.find("010-1234-5678").single().key
         assertEquals(a, PersonalInfo.find("010 1234 5678").single().key)
     }
+
+    @Test fun aGuessedEdgeCoversMoreThanASureOne() {
+        val box = TextBox(listOf(Pt(100f, 0f), Pt(700f, 0f), Pt(700f, 50f), Pt(100f, 50f)), 1f)
+        val piece = OcrPiece(box, "주민등록번호 900101-1234567")
+        val part = PersonalInfo.part(piece, 7, 20)
+        val whole = PersonalInfo.part(piece, 0, 20)
+        val plain = 100f + 600f * (6 * 1.0f + 0.35f) / (6 * 1.0f + 0.35f + 13 * 0.55f + 0.35f)
+        assertEquals(plain - 35f, part.corners[0].x, 1f)
+        assertEquals(715f, part.corners[1].x, 1f)
+        assertEquals(85f, whole.corners[0].x, 1f)
+    }
 }

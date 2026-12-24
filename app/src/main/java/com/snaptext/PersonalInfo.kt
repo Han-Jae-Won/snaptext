@@ -90,12 +90,17 @@ object PersonalInfo {
             if (first != null && last != null) {
                 val a = piece.words[first]
                 val b = piece.words[last]
-                val left = slice(a.box, share(a.text, from - words[first]), 1f)
-                val right = slice(b.box, 0f, share(b.text, to - words[last] + 1))
-                return grown(TextBox(listOf(left.corners[0], right.corners[1], right.corners[2], left.corners[3]), piece.box.score))
+                val start = share(a.text, from - words[first])
+                val end = share(b.text, to - words[last] + 1)
+                val left = slice(a.box, start, 1f)
+                val right = slice(b.box, 0f, end)
+                val box = TextBox(listOf(left.corners[0], right.corners[1], right.corners[2], left.corners[3]), piece.box.score)
+                return grown(box, start > 0f, end < 1f)
             }
         }
-        return grown(slice(piece.box, share(piece.text, from), share(piece.text, to + 1)))
+        val start = share(piece.text, from)
+        val end = share(piece.text, to + 1)
+        return grown(slice(piece.box, start, end), start > 0f, end < 1f)
     }
 
     /** Where each word starts in the line, or null when the words no longer match the (corrected) line. */
@@ -125,16 +130,21 @@ object PersonalInfo {
         return TextBox(listOf(between(tl, tr, from), between(tl, tr, to), between(bl, br, to), between(bl, br, from)), box.score)
     }
 
-    private fun grown(box: TextBox): TextBox {
+    /**
+     * [box] a little larger. An end inside a word or line is only a guess from the letter widths, so it gets more room:
+     * covering part of the letter before is better than showing part of a number.
+     */
+    private fun grown(box: TextBox, guessedStart: Boolean, guessedEnd: Boolean): TextBox {
         val (tl, tr, br, bl) = box.corners
         val w = box.width.coerceAtLeast(1f)
-        val along = 0.3f * box.height / w
+        val before = (if (guessedStart) 0.7f else 0.3f) * box.height / w
+        val after = (if (guessedEnd) 0.7f else 0.3f) * box.height / w
         val across = 0.12f
-        fun corner(p: Pt, alongTo: Pt, acrossTo: Pt) = Pt(
+        fun corner(p: Pt, alongTo: Pt, along: Float, acrossTo: Pt) = Pt(
             p.x - (alongTo.x - p.x) * along - (acrossTo.x - p.x) * across,
             p.y - (alongTo.y - p.y) * along - (acrossTo.y - p.y) * across,
         )
-        return TextBox(listOf(corner(tl, tr, bl), corner(tr, tl, br), corner(br, bl, tr), corner(bl, br, tl)), box.score)
+        return TextBox(listOf(corner(tl, tr, before, bl), corner(tr, tl, after, br), corner(br, bl, after, tr), corner(bl, br, before, tl)), box.score)
     }
 
     /** Letters often read in place of digits, swapped back where they touch a digit: O1O-1234 is a phone number too. */
