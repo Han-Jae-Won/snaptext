@@ -35,6 +35,9 @@ import com.snaptext.Settings
 import com.snaptext.SettingsRepository
 import com.snaptext.ShareHelper
 import com.snaptext.WordFixes
+import com.snaptext.ShotClock
+import com.snaptext.ShotStage
+import com.snaptext.SpeedLog
 import com.snaptext.ocr.OcrLanguage
 import com.snaptext.ocr.OcrPiece
 import com.snaptext.ocr.OcrResult
@@ -88,6 +91,8 @@ sealed interface OcrUiState {
         val readingHandwriting: Boolean = false,
         /** Taken with "민감 문서" on: never put into history, and hidden before it is shared. */
         val private: Boolean = false,
+        /** Times this photo from the shutter on; null when it was not just taken. */
+        val clock: ShotClock? = null,
     ) : OcrUiState
     /** Several pages together: photos, or a PDF that has [pdfPages] pages (not all of them may be read). */
     data class BatchDone(
@@ -162,6 +167,11 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch(historyIo) { history.emptyTrash() }
         deletePrivate()
         refreshHistory()
+        // After the camera has started, so opening the app is not held up.
+        viewModelScope.launch {
+            delay(WARM_UP_AFTER_MS)
+            MlKitOcr.warmUp()
+        }
         PcCode.load(app)
         // The server stops itself after a while without use; the setting follows so the screen agrees.
         PcServer.onIdleStop = {
@@ -308,7 +318,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         if (!runsInBackground) _state.value = OcrUiState.Processing()
     }
 
-    fun process(bitmap: Bitmap, fromCamera: Boolean = true, auto: Boolean = false) {
+    fun process(bitmap: Bitmap, fromCamera: Boolean = true, auto: Boolean = false, clock: ShotClock? = null) {
         // Background modes don't block the shutter, so cap the queue: full-size photos can run the phone out of memory.
         if (runsInBackground && _pending.value >= MAX_PENDING) {
             if (!bitmap.isRecycled) bitmap.recycle()
@@ -368,8 +378,12 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
             _pending.update { it + 1 }
             viewModelScope.launch {
                 try {
-                    val done = recognize(bitmap, tagsOnly, auto = auto)
-                    runCatching { deliverQuick(done, tagsOnly) }.onFailure {
+                    val done = recognize(bitmap, tagsOnly, auto = auto, clock = clock)
+                    runCatching { deliverQuick(done, tagsOnly) }.onSuccess {
+                        // Nothing is shown first: handing the text over is the end.
+                        shotShown(clock)
+                        shotUsed(clock)
+                    }.onFailure {
                         Log.e(TAG, "deliver failed", it)
                         toast("복사/보내기 실패: ${it.javaClass.simpleName} ${it.message.orEmpty()}")
                     }
@@ -390,7 +404,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         foreground?.cancel()
         foreground = viewModelScope.launch {
             _state.value = try {
-                recognize(bitmap, tagsOnly, auto = auto)
+                recognize(bitmap, tagsOnly, auto = auto, clock = clock)
             } catch (e: RetakeSignal) {
                 _retake.tryEmit(Unit)
                 OcrUiState.Idle
@@ -595,12 +609,15 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         auto: Boolean = false,
         straighten: Boolean = settings.value.straightenPage,
         exactText: String = "",
+        clock: ShotClock? = null,
     ): OcrUiState.Done {
         val s = settings.value
         var page: Bitmap? = null
         val print = ocrSlots.withPermit {
+            clock?.lap(ShotStage.WAIT)
             page = if (straighten) straightened(bitmap, s.language) else null
-            MlKitOcr.recognize(page ?: bitmap, s.language, s.mergeParagraphs, findTags = tagsOnly)
+            clock?.lap(ShotStage.PAGE)
+            MlKitOcr.recognize(page ?: bitmap, s.language, s.mergeParagraphs, findTags = tagsOnly, clock = clock)
         }
         val photo = page ?: bitmap
         val original = bitmap.takeIf { page != null }
@@ -608,12 +625,13 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         if (auto && print.blurry && autoRetried.compareAndSet(false, true)) throw RetakeSignal()
         autoRetried.set(false)
         val reading = withHandwriting(photo, print, s.language, s.readMode)
+        clock?.lap(ShotStage.HANDWRITING)
         val result = ExactText.correct(reading.result, exactText, s.mergeParagraphs)
         // Only numbers in the log: the text itself can hold account or ID numbers.
         Log.i(TAG, "OCR ${result.elapsedMs}ms boxes=${result.boxCount} size=${result.imageWidth}x${result.imageHeight} chars=${result.text.length}")
         val done = OcrUiState.Done(
             result, photo, null, s.language, tagsOnly = tagsOnly, original = original, wantsHandwriting = reading.wantsHandwriting,
-            private = s.privateMode,
+            private = s.privateMode, clock = clock,
         )
         if (result.text.isBlank() || done.private) return done
         val id = history.newId()
@@ -621,6 +639,10 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         if (waitForSave) save.join()
         return done.copy(historyId = id)
     }
+
+    private val speed = SpeedLog.get(app)
+    fun shotShown(clock: ShotClock?) { if (clock != null) speed.shown(clock) }
+    fun shotUsed(clock: ShotClock?) { if (clock != null) speed.used(clock) }
 
     /** The page in [bitmap], flattened; null (read the photo as it is) when there is none or it can't be done. */
     private suspend fun straightened(bitmap: Bitmap, lang: OcrLanguage): Bitmap? = try {
@@ -996,6 +1018,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         const val MAX_PENDING = 3
         const val MAX_IMPORT_SIDE = 4096
         const val BOARD_SIDE = 2560
+        const val WARM_UP_AFTER_MS = 700L
         /** How long deleted records can be brought back. */
         const val UNDO_MS = 8_000L
     }
