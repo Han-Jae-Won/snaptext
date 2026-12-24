@@ -25,32 +25,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.VolumeUp
-import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloseFullscreen
 import androidx.compose.material.icons.outlined.Crop
 import androidx.compose.material.icons.outlined.Draw
-import androidx.compose.material.icons.outlined.CropFree
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.OpenInFull
-import androidx.compose.material.icons.outlined.Sell
-import androidx.compose.material.icons.outlined.Tag
-import androidx.compose.material.icons.outlined.Language
-import androidx.compose.material.icons.outlined.Stop
-import androidx.compose.material.icons.outlined.CollectionsBookmark
-import androidx.compose.material.icons.outlined.MoreHoriz
-import androidx.compose.material.icons.outlined.TableChart
-import androidx.compose.material.icons.outlined.SaveAlt
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.SelectAll
-import androidx.compose.material.icons.outlined.GTranslate
-import androidx.compose.material.icons.outlined.Translate
-import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.WrapText
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -89,7 +72,6 @@ import com.snaptext.ui.theme.OnCamera
 import com.snaptext.ui.theme.PrimaryButton
 import com.snaptext.ui.theme.Progress
 import com.snaptext.ui.theme.QuietButton
-import com.snaptext.ui.theme.QuietMenu
 import com.snaptext.ui.theme.ReadingText
 import com.snaptext.ui.theme.ScreenSurface
 import com.snaptext.ui.theme.ScreenTitle
@@ -108,6 +90,7 @@ import com.snaptext.PdfExporter
 import com.snaptext.PdfScanText
 import com.snaptext.PdfSourcePage
 import com.snaptext.ShareHelper
+import com.snaptext.Tool
 import com.snaptext.ocr.HandwritingChoice
 import com.snaptext.ocr.OcrLanguage
 import com.snaptext.ocr.Pt
@@ -141,6 +124,8 @@ fun ResultScreen(
     onSendToPc: (String) -> Unit = {},
     returnAfterSend: Boolean = false,
     onReadBoard: suspend (Rect?) -> BoardReading = { BoardReading("") },
+    /** The text was copied, shared or sent to a PC. */
+    onSent: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val r = s.result
@@ -165,7 +150,6 @@ fun ResultScreen(
     var showGuess by remember(r) { mutableStateOf(false) }
     var photoLarge by remember { mutableStateOf(false) }
     var showSaveDialog by remember { mutableStateOf(false) }
-    var showMenu by remember { mutableStateOf(false) }
     var showTranslate by remember { mutableStateOf(false) }
     var showAmounts by remember { mutableStateOf(false) }
     var showNouns by remember { mutableStateOf(false) }
@@ -215,6 +199,17 @@ fun ResultScreen(
         recompute(selected, mergeParagraphs)
     }
 
+    fun undoAll() {
+        crop = null
+        selected = pieces.indices.toSet()
+        mergeParagraphs = initialMergeParagraphs
+        tagsOnly = initialTagsOnly
+        edited = false
+        text = initialText
+        if (keptEdit) onTextUsed(r.text)
+        keptEdit = false
+    }
+
     val allSelected = pieces.isNotEmpty() && selected.size == pieces.size
     val canReset = text != initialText || !allSelected || tagsOnly != initialTagsOnly || mergeParagraphs != initialMergeParagraphs
     val nextLang = if (s.language == OcrLanguage.KOREAN) OcrLanguage.ENGLISH else OcrLanguage.KOREAN
@@ -260,6 +255,40 @@ fun ResultScreen(
     fun hit(p: Offset): Int? = pieces.indices.firstOrNull { i ->
         val c = pieces[i].box.corners.map(::toView)
         Rect(c.minOf { it.x }, c.minOf { it.y }, c.maxOf { it.x }, c.maxOf { it.y }).inflate(6f).contains(p)
+    }
+
+    /** What the ··· menu offers for this result. */
+    fun tools(): List<ToolItem> = buildList {
+        val free = !s.reRecognizing
+        val hasPieces = pieces.isNotEmpty()
+        val hasText = text.isNotBlank()
+        add(ToolItem(Tool.LANGUAGE, free, nextLangLabel) { onReRecognize(nextLang, tagsOnly, ReadMode.PRINT) })
+        if (!r.handwriting) add(ToolItem(Tool.HANDWRITING, free) { onReRecognize(s.language, tagsOnly, ReadMode.HANDWRITING) })
+        if (s.original != null) add(ToolItem(Tool.ORIGINAL, free, onClick = onUseOriginal))
+        if (hasPieces) {
+            add(
+                ToolItem(Tool.SELECT, label = if (allSelected) "선택 해제" else "전체 선택") {
+                    crop = null
+                    recompute(if (allSelected) emptySet() else pieces.indices.toSet(), mergeParagraphs)
+                },
+            )
+        }
+        add(ToolItem(Tool.TRANSLATE, hasText) { showTranslate = true })
+        add(ToolItem(Tool.SPEAK, hasText, if (speaker.speaking) "읽기 멈춤" else "소리로 읽기", inFront = speaker.speaking) { speaker.toggle(text) })
+        add(ToolItem(Tool.TAGS, free && hasPieces, if (tagsOnly) "전체 글 보기" else "# 태그만 뽑기") { showTags(!tagsOnly) })
+        add(ToolItem(Tool.NOUNS, hasText) { showNouns = true })
+        add(ToolItem(Tool.AMOUNTS, hasText) { showAmounts = true })
+        add(ToolItem(Tool.REDACT, free && hasPieces) { showRedact = true })
+        add(ToolItem(Tool.PHOTO_TRANSLATION, free && hasPieces) { showPhotoTranslation = true })
+        add(
+            ToolItem(Tool.TABLE, selected.isNotEmpty()) {
+                val table = joinLinesAsTable(pieces.filterIndexed { i, _ -> i in selected }.map { it.box to it.text })
+                ShareHelper.copyToClipboard(context, table, "표로 복사했어요. 엑셀이나 시트에 붙여 넣으세요.")
+            },
+        )
+        add(ToolItem(Tool.FILE, hasText) { textUsed(text); showSaveDialog = true })
+        // A guess nobody has looked at should not be collected.
+        addAll(extraItems(hasPhoto = free, hasText = free && hasText && (!hardToRead || showGuess)) { extra = it })
     }
 
     // The photo stays small so the text has the room; it grows while a part of it is being picked.
@@ -419,7 +448,7 @@ fun ResultScreen(
                     ) { Text("인쇄로 다시 읽기") }
                 }
             }
-            // Only the paragraph toggle (or "# 태그만" while it is on) stays visible; everything else lives in the "⋯" menu.
+            // Only the paragraph toggle (or "# 태그만" while it is on) stays visible; everything else lives in the "···" menu.
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 if (pieces.isNotEmpty() && tagsOnly) {
                     ChoiceChip(
@@ -446,126 +475,11 @@ fun ResultScreen(
                     )
                 }
                 Spacer(Modifier.weight(1f))
-                Box {
-                    IconButton(onClick = { showMenu = true }) {
-                        Icon(Icons.Outlined.MoreHoriz, contentDescription = "더 보기")
-                    }
-                    QuietMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                        DropdownMenuItem(
-                            text = { Text(nextLangLabel) },
-                            enabled = !s.reRecognizing,
-                            leadingIcon = { Icon(Icons.Outlined.Language, contentDescription = null) },
-                            onClick = { showMenu = false; onReRecognize(nextLang, tagsOnly, ReadMode.PRINT) },
-                        )
-                        if (!r.handwriting) {
-                            DropdownMenuItem(
-                                text = { Text("손글씨로 다시 읽기") },
-                                enabled = !s.reRecognizing,
-                                leadingIcon = { Icon(Icons.Outlined.Draw, contentDescription = null) },
-                                onClick = { showMenu = false; onReRecognize(s.language, tagsOnly, ReadMode.HANDWRITING) },
-                            )
-                        }
-                        if (s.original != null) {
-                            DropdownMenuItem(
-                                text = { Text("자르기 전 사진으로 읽기") },
-                                enabled = !s.reRecognizing,
-                                leadingIcon = { Icon(Icons.Outlined.CropFree, contentDescription = null) },
-                                onClick = { showMenu = false; onUseOriginal() },
-                            )
-                        }
-                        if (pieces.isNotEmpty()) {
-                            DropdownMenuItem(
-                                text = { Text(if (allSelected) "선택 해제" else "전체 선택") },
-                                leadingIcon = { Icon(Icons.Outlined.SelectAll, contentDescription = null) },
-                                onClick = {
-                                    showMenu = false
-                                    crop = null
-                                    recompute(if (allSelected) emptySet() else pieces.indices.toSet(), mergeParagraphs)
-                                },
-                            )
-                        }
-                        if (pieces.isNotEmpty() && canReset) {
-                            DropdownMenuItem(
-                                text = { Text("되돌리기") },
-                                leadingIcon = { Icon(Icons.Outlined.Refresh, contentDescription = null) },
-                                onClick = {
-                                    showMenu = false
-                                    crop = null
-                                    selected = pieces.indices.toSet()
-                                    mergeParagraphs = initialMergeParagraphs
-                                    tagsOnly = initialTagsOnly
-                                    edited = false
-                                    text = initialText
-                                    if (keptEdit) onTextUsed(r.text)
-                                    keptEdit = false
-                                },
-                            )
-                        }
-                        if (selected.isNotEmpty()) {
-                            DropdownMenuItem(
-                                text = { Text("표로 복사 (엑셀용)") },
-                                leadingIcon = { Icon(Icons.Outlined.TableChart, contentDescription = null) },
-                                onClick = {
-                                    showMenu = false
-                                    val table = joinLinesAsTable(
-                                        pieces.filterIndexed { i, _ -> i in selected }.map { it.box to it.text },
-                                    )
-                                    ShareHelper.copyToClipboard(context, table, "표로 복사했어요. 엑셀이나 시트에 붙여 넣으세요.")
-                                },
-                            )
-                        }
-                        if (pieces.isNotEmpty()) {
-                            DropdownMenuItem(
-                                text = { Text(if (tagsOnly) "전체 글 보기" else "# 태그만 뽑기") },
-                                leadingIcon = { Icon(Icons.Outlined.Tag, contentDescription = null) },
-                                enabled = !s.reRecognizing,
-                                onClick = { showMenu = false; showTags(!tagsOnly) },
-                            )
-                        }
-                        if (text.isNotBlank()) {
-                            DropdownMenuItem(
-                                text = { Text("번역") },
-                                leadingIcon = { Icon(Icons.Outlined.Translate, contentDescription = null) },
-                                onClick = { showMenu = false; showTranslate = true },
-                            )
-                        }
-                        if (pieces.isNotEmpty()) PhotoToolItems(
-                            enabled = !s.reRecognizing,
-                            onTranslate = { showMenu = false; showPhotoTranslation = true },
-                            onRedact = { showMenu = false; showRedact = true },
-                        )
-                        if (text.isNotBlank()) {
-                            DropdownMenuItem(
-                                text = { Text(if (speaker.speaking) "읽기 멈춤" else "소리로 읽기") },
-                                leadingIcon = {
-                                    Icon(if (speaker.speaking) Icons.Outlined.Stop else Icons.AutoMirrored.Outlined.VolumeUp, contentDescription = null)
-                                },
-                                onClick = { showMenu = false; speaker.toggle(text) },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("명사만 뽑기") },
-                                leadingIcon = { Icon(Icons.Outlined.Sell, contentDescription = null) },
-                                onClick = { showMenu = false; showNouns = true },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("금액 계산") },
-                                leadingIcon = { Icon(Icons.Outlined.Calculate, contentDescription = null) },
-                                onClick = { showMenu = false; showAmounts = true },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("파일로 저장") },
-                                leadingIcon = { Icon(Icons.Outlined.SaveAlt, contentDescription = null) },
-                                onClick = { showMenu = false; textUsed(text); showSaveDialog = true },
-                            )
-                        }
-                        DropdownMenuItem(
-                            text = { Text("활용하기") },
-                            enabled = !s.reRecognizing,
-                            leadingIcon = { Icon(Icons.Outlined.CollectionsBookmark, contentDescription = null) },
-                            onClick = { showMenu = false; extra = Extra.CHOOSE },
-                        )
-                    }
-                }
+                ToolMenu(
+                    items = tools(),
+                    onOpenCollection = { extra = Extra.COLLECTION },
+                    onUndo = if (pieces.isNotEmpty() && canReset) ::undoAll else null,
+                )
             }
 
             if (pieces.isEmpty()) {
@@ -587,13 +501,16 @@ fun ResultScreen(
                         { Text("# 태그를 찾지 못했어요. 위의 \"# 태그만\"을 누르면 전체 글이 나와요.") }
                     } else null,
                 )
-                SmartActionChips(text)
+                if (tagsOnly) SmartActionChips(text) else NextSteps(text, s.historyId, onOpen = { extra = it })
             }
             Spacer(Modifier.height(8.dp))
             // With "보낸 뒤 카메라로 돌아가기", each send closes the result so the next shot is one tap away.
             // A guess nobody has looked at should not be sent.
             val canUse = text.isNotBlank() && (!hardToRead || showGuess)
-            fun sent() { if (returnAfterSend) onRetake() }
+            fun sent() {
+                onSent()
+                if (returnAfterSend) onRetake()
+            }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PrimaryButton(
                     onClick = { textUsed(text); ShareHelper.copyToClipboard(context, text); sent() },
@@ -675,23 +592,6 @@ fun ResultScreen(
         )
     }
     if (showPhotoTranslation) PhotoTranslateScreen(s.photo, readPieces = { pieces }, onClose = { showPhotoTranslation = false })
-}
-
-/** The menu items that work on the photo itself, in a result and in history. */
-@Composable
-internal fun PhotoToolItems(enabled: Boolean, onTranslate: () -> Unit, onRedact: () -> Unit) {
-    DropdownMenuItem(
-        text = { Text("사진 위에 번역") },
-        enabled = enabled,
-        leadingIcon = { Icon(Icons.Outlined.GTranslate, contentDescription = null) },
-        onClick = onTranslate,
-    )
-    DropdownMenuItem(
-        text = { Text("개인정보 가리기") },
-        enabled = enabled,
-        leadingIcon = { Icon(Icons.Outlined.VisibilityOff, contentDescription = null) },
-        onClick = onRedact,
-    )
 }
 
 /**

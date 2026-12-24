@@ -32,9 +32,9 @@ import com.snaptext.SmartActions
 import com.snaptext.execute
 
 @Composable
-fun SmartActionChips(text: String, modifier: Modifier = Modifier) {
+fun SmartActionChips(text: String, modifier: Modifier = Modifier, hidden: Set<SmartActionType> = emptySet()) {
     val context = LocalContext.current
-    val actions = remember(text) { SmartActions.extract(text) }
+    val actions = remember(text, hidden) { SmartActions.extract(text).filter { it.type !in hidden } }
     if (actions.isEmpty()) return
 
     Row(

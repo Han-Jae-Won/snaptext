@@ -10,6 +10,8 @@ import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.snaptext.ShotClock
+import com.snaptext.ShotStage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -62,6 +64,7 @@ object MlKitOcr {
         lang: OcrLanguage,
         mergeParagraphs: Boolean = true,
         findTags: Boolean = false,
+        clock: ShotClock? = null,
     ): OcrResult {
         val t0 = SystemClock.elapsedRealtime()
         val client = if (lang == OcrLanguage.ENGLISH) latin else korean
@@ -88,6 +91,7 @@ object MlKitOcr {
                     big.recycle()
                 }
             }
+            clock?.lap(ShotStage.READ)
 
             // 6 & 7. A poor pass: try an enhanced copy and/or a half-size copy, keep the best.
             if (looksPoor(pieces)) {
@@ -130,6 +134,7 @@ object MlKitOcr {
             val blurry = stats.blurVariance < ImageQuality.BLURRY_VARIANCE ||
                 (stats.blurVariance < ImageQuality.SOFT_VARIANCE && looksPoor(pieces))
             val ms = SystemClock.elapsedRealtime() - t0
+            clock?.lap(ShotStage.RECHECK)
             return OcrResult(
                 text = joinLines(pieces.map { it.box to it.text }, mergeParagraphs = mergeParagraphs).trim(),
                 pieces = pieces,
@@ -158,6 +163,19 @@ object MlKitOcr {
         }
         if (!pageKeepsText(page, pieces, margin = max(src.width, src.height) * 0.01f)) return null
         return withContext(Dispatchers.Default) { PageStraightener.flatten(src, page) }
+    }
+
+    /**
+     * Loads the models before the first photo needs them. The Latin one is otherwise loaded in the middle of
+     * reading it, and the Korean one too when the live outlines are off.
+     */
+    suspend fun warmUp() {
+        val blank = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+        try {
+            for (client in listOf(korean, latin)) runCatching { read(blank, client) }
+        } finally {
+            blank.recycle()
+        }
     }
 
     /**
