@@ -15,6 +15,7 @@ enum class Tool(val label: String, val group: Group) {
     TAGS("# 태그만 뽑기", Group.TEXT),
     NOUNS("명사만 뽑기", Group.TEXT),
     AMOUNTS("금액 계산", Group.TEXT),
+    COMPARE("바뀐 곳 찾기", Group.TEXT),
     REDACT("개인정보 가리기", Group.PHOTO),
     PHOTO_TRANSLATION("사진 위에 번역", Group.PHOTO),
     SIGNATURE("서명 이미지", Group.PHOTO),

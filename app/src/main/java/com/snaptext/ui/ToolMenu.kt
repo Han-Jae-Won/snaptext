@@ -21,6 +21,7 @@ import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.ConfirmationNumber
 import androidx.compose.material.icons.outlined.CropFree
+import androidx.compose.material.icons.outlined.Difference
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.FormatQuote
 import androidx.compose.material.icons.outlined.GTranslate
@@ -85,6 +86,7 @@ private val Tool.icon: ImageVector
         Tool.TAGS -> Icons.Outlined.Tag
         Tool.NOUNS -> Icons.Outlined.Sell
         Tool.AMOUNTS -> Icons.Outlined.Calculate
+        Tool.COMPARE -> Icons.Outlined.Difference
         Tool.REDACT -> Icons.Outlined.VisibilityOff
         Tool.PHOTO_TRANSLATION -> Icons.Outlined.GTranslate
         Tool.SIGNATURE -> Icons.Outlined.Gesture

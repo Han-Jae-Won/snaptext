@@ -51,7 +51,12 @@ data class Settings(
     val couponReminder: Boolean = true,
     /** The hour of the day for both reminders. */
     val reminderHour: Int = 9,
-)
+    /** "민감 문서": photos and texts are not kept, and sharing goes through 개인정보 가리기. Stays on until switched off. */
+    val privateMode: Boolean = false,
+) {
+    /** What happens after a photo. A private one is always shown first: nothing is copied or sent on its own. */
+    val outputNow: OutputMode get() = if (privateMode) OutputMode.RESULT else output
+}
 
 val OcrLanguage.label: String
     get() = when (this) {
@@ -100,6 +105,7 @@ class SettingsRepository private constructor(context: Context) {
         quizReminder = prefs.getBoolean("quizReminder", false),
         couponReminder = prefs.getBoolean("couponReminder", true),
         reminderHour = prefs.getInt("reminderHour", 9),
+        privateMode = prefs.getBoolean("privateMode", false),
     )
 
     fun update(change: (Settings) -> Settings) {
@@ -128,6 +134,7 @@ class SettingsRepository private constructor(context: Context) {
             .putBoolean("quizReminder", s.quizReminder)
             .putBoolean("couponReminder", s.couponReminder)
             .putInt("reminderHour", s.reminderHour)
+            .putBoolean("privateMode", s.privateMode)
             .apply()
         _settings.value = s
     }

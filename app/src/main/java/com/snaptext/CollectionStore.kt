@@ -34,7 +34,7 @@ data class QuizDeck(val id: Long, val title: String, val date: LocalDate, val ca
 data class Coupon(val id: Long, val name: String, val until: LocalDate, val used: Boolean = false)
 
 /**
- * What the user collected: book sentences, receipts, quiz cards and coupons. Kept in the app's private storage, apart from
+ * What the user collected: book sentences, receipts, quiz cards, coupons and corrected words. Kept in the app's private storage, apart from
  * the capture history, so clearing a photo there loses nothing here.
  */
 class CollectionStore private constructor(private val context: Context) {
@@ -93,7 +93,25 @@ class CollectionStore private constructor(private val context: Context) {
         { Coupon(it.getLong("id"), it.getString("name"), LocalDate.parse(it.getString("until")), it.optBoolean("used")) },
     )
 
-    private val shelves get() = listOf(quotes, expenses, decks, coupons)
+    /** "내 단어장". */
+    val words = Shelf(
+        "words", { it.id },
+        { JSONObject().put("id", it.id).put("wrong", it.wrong).put("right", it.right) },
+        { WordFix(it.getLong("id"), it.getString("wrong"), it.getString("right")) },
+    )
+
+    /** The words to correct in a reading; none when they can't be loaded, since the reading matters more. */
+    suspend fun wordFixes(): List<WordFix> = try {
+        words.get()
+    } catch (e: java.io.IOException) {
+        Log.e(TAG, "Loading the words failed", e)
+        emptyList()
+    }
+
+    /** False when it could not be saved. */
+    suspend fun addWord(wrong: String, right: String): Boolean = words.replace { WordFixes.add(it, wrong, right, newId()) }
+
+    private val shelves get() = listOf(quotes, expenses, decks, coupons, words)
     private val couponDir = File(context.filesDir, "coupons")
     fun couponPhoto(id: Long) = File(couponDir, "$id.jpg")
 
@@ -220,6 +238,9 @@ class CollectionStore private constructor(private val context: Context) {
             val known = old.mapTo(HashSet(), idOf)
             items.filter { idOf(it) !in known } + old.map { new[idOf(it)] ?: it }
         }
+
+        /** Saves what [next] makes of the list, for changes that touch several items at once. */
+        suspend fun replace(next: (List<T>) -> List<T>): Boolean = change(next)
 
         suspend fun remove(id: Long): Boolean = change { old -> old.filterNot { idOf(it) == id } }
     }

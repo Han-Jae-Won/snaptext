@@ -65,7 +65,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Tools that open over a record. */
-private enum class HistoryTool { TRANSLATE, NOUNS, AMOUNTS, SAVE, REDACT, PHOTO_TRANSLATION, LABELS }
+private enum class HistoryTool { TRANSLATE, NOUNS, AMOUNTS, COMPARE, SAVE, REDACT, PHOTO_TRANSLATION, LABELS }
 
 /** One record: its photo and text, with the same tools as right after taking the photo. */
 @Composable
@@ -80,7 +80,12 @@ internal fun HistoryDetail(
     val scope = rememberCoroutineScope()
     var text by remember(item.id) { mutableStateOf("") }
     var edited by remember(item.id) { mutableStateOf(false) }
-    LaunchedEffect(item.id) { text = withContext(Dispatchers.IO) { item.text } }
+    /** The text as the app last showed it, before anything was typed. */
+    var shownText by remember(item.id) { mutableStateOf("") }
+    LaunchedEffect(item.id) {
+        text = withContext(Dispatchers.IO) { item.text }
+        shownText = text
+    }
     fun keep(typed: String) = vm.updateHistoryText(item.id, typed)
     KeepEdits(text, edited, ::keep)
     /** Shows a text made by the app; what was typed before is kept first. */
@@ -88,6 +93,7 @@ internal fun HistoryDetail(
         if (edited && text.isNotBlank()) keep(text)
         edited = false
         text = next
+        shownText = next
     }
 
     val photos = item.photos.ifEmpty { listOf(item.photo) }
@@ -209,6 +215,7 @@ internal fun HistoryDetail(
                         },
                         ToolItem(Tool.NOUNS, hasText) { tool = HistoryTool.NOUNS },
                         ToolItem(Tool.AMOUNTS, hasText) { tool = HistoryTool.AMOUNTS },
+                        ToolItem(Tool.COMPARE, hasText) { tool = HistoryTool.COMPARE },
                         ToolItem(Tool.REDACT, ready) { tool = HistoryTool.REDACT },
                         ToolItem(Tool.PHOTO_TRANSLATION, ready) { tool = HistoryTool.PHOTO_TRANSLATION },
                         ToolItem(Tool.TABLE, ready) { photo?.let(::copyTable) },
@@ -230,7 +237,7 @@ internal fun HistoryDetail(
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 textStyle = ReadingText,
             )
-            NextSteps(text, item.id, onOpen = { extra = it })
+            RememberWord(shownText, text, edited) { NextSteps(text, item.id, onOpen = { extra = it }) }
             Spacer(Modifier.height(8.dp))
             val canUse = text.isNotBlank()
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -252,6 +259,7 @@ internal fun HistoryDetail(
         HistoryTool.TRANSLATE -> TranslateDialog(sourceText = text, onApply = ::show, onDismiss = close)
         HistoryTool.NOUNS -> NounsDialog(text = text, onApply = ::show, onDismiss = close)
         HistoryTool.AMOUNTS -> AmountDialog(text = text, onDismiss = close)
+        HistoryTool.COMPARE -> CompareTool(text, item.id, all, onClose = close)
         HistoryTool.SAVE -> pages?.let { list ->
             SaveDialog(
                 pages = list,

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.outlined.CloseFullscreen
 import androidx.compose.material.icons.outlined.Crop
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material.icons.outlined.WrapText
 import androidx.compose.material3.AlertDialog
@@ -83,7 +85,9 @@ import com.snaptext.ui.theme.quietRadioColors
 import com.snaptext.CreateLocalDocument
 import com.snaptext.HandwritingModel
 import com.snaptext.HashTags
+import com.snaptext.HistoryItem
 import com.snaptext.HistoryStore
+import com.snaptext.PersonalInfo
 import com.snaptext.LocalDocuments
 import com.snaptext.PdfContentMode
 import com.snaptext.PdfExporter
@@ -126,6 +130,8 @@ fun ResultScreen(
     onReadBoard: suspend (Rect?) -> BoardReading = { BoardReading("") },
     /** The text was copied, shared or sent to a PC. */
     onSent: () -> Unit = {},
+    /** What "바뀐 곳 찾기" can compare this with. */
+    records: List<HistoryItem> = emptyList(),
 ) {
     val context = LocalContext.current
     val r = s.result
@@ -137,6 +143,8 @@ fun ResultScreen(
     var tagsOnly by remember(r) { mutableStateOf(initialTagsOnly) }
     val initialText = remember(r) { if (initialTagsOnly) HashTags.join(r.text) else r.text }
     var text by remember(r) { mutableStateOf(initialText) }
+    /** The text as the app last showed it, before anything was typed. */
+    var shownText by remember(r) { mutableStateOf(initialText) }
     /** [text] was typed in since it last came from the photo. */
     var edited by remember(r) { mutableStateOf(false) }
     /** Typed text has already replaced the text in history. */
@@ -153,6 +161,7 @@ fun ResultScreen(
     var showTranslate by remember { mutableStateOf(false) }
     var showAmounts by remember { mutableStateOf(false) }
     var showNouns by remember { mutableStateOf(false) }
+    var showCompare by remember { mutableStateOf(false) }
     var showRedact by remember { mutableStateOf(false) }
     var showPhotoTranslation by remember { mutableStateOf(false) }
     var extra by remember { mutableStateOf<Extra?>(null) }
@@ -175,6 +184,7 @@ fun ResultScreen(
         if (edited && text.isNotBlank()) keepEdit(text)
         edited = false
         text = next
+        shownText = next
     }
 
     fun recompute(nextSelected: Set<Int>, nextMerge: Boolean) {
@@ -206,6 +216,7 @@ fun ResultScreen(
         tagsOnly = initialTagsOnly
         edited = false
         text = initialText
+        shownText = initialText
         if (keptEdit) onTextUsed(r.text)
         keptEdit = false
     }
@@ -278,6 +289,7 @@ fun ResultScreen(
         add(ToolItem(Tool.TAGS, free && hasPieces, if (tagsOnly) "전체 글 보기" else "# 태그만 뽑기") { showTags(!tagsOnly) })
         add(ToolItem(Tool.NOUNS, hasText) { showNouns = true })
         add(ToolItem(Tool.AMOUNTS, hasText) { showAmounts = true })
+        add(ToolItem(Tool.COMPARE, hasText) { showCompare = true })
         add(ToolItem(Tool.REDACT, free && hasPieces) { showRedact = true })
         add(ToolItem(Tool.PHOTO_TRANSLATION, free && hasPieces) { showPhotoTranslation = true })
         add(
@@ -427,6 +439,7 @@ fun ResultScreen(
                     )
                 }
             }
+            if (s.private) PrivateNote()
             if (r.handwriting) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Icon(
@@ -501,7 +514,10 @@ fun ResultScreen(
                         { Text("# 태그를 찾지 못했어요. 위의 \"# 태그만\"을 누르면 전체 글이 나와요.") }
                     } else null,
                 )
-                if (tagsOnly) SmartActionChips(text) else NextSteps(text, s.historyId, onOpen = { extra = it })
+                // One card at a time. A private document gets no offer to keep it somewhere.
+                RememberWord(shownText, text, edited) {
+                    if (tagsOnly || s.private) SmartActionChips(text) else NextSteps(text, s.historyId, onOpen = { extra = it })
+                }
             }
             Spacer(Modifier.height(8.dp))
             // With "보낸 뒤 카메라로 돌아가기", each send closes the result so the next shot is one tap away.
@@ -518,7 +534,15 @@ fun ResultScreen(
                     modifier = Modifier.weight(1f),
                 ) { ButtonLabel("복사") }
                 SecondaryButton(
-                    onClick = { textUsed(text); ShareHelper.openShareSheet(context, text); sent() },
+                    onClick = {
+                        if (s.private) {
+                            showRedact = true
+                        } else {
+                            textUsed(text)
+                            ShareHelper.openShareSheet(context, text)
+                            sent()
+                        }
+                    },
                     enabled = canUse,
                     modifier = Modifier.weight(1f),
                 ) { ButtonLabel("공유") }
@@ -556,6 +580,7 @@ fun ResultScreen(
             editedText = text,
             textEdited = text != r.text,
             onAwaitSave = onAwaitHistorySave,
+            canShare = !s.private,
             onDismiss = { showSaveDialog = false },
         )
     }
@@ -583,6 +608,7 @@ fun ResultScreen(
             onApply = ::show,
         )
     }
+    if (showCompare) CompareTool(text, s.historyId, records, onClose = { showCompare = false })
     if (showRedact) {
         RedactScreen(
             photo = s.photo,
@@ -667,6 +693,55 @@ private fun HardToRead(onShow: () -> Unit, modifier: Modifier = Modifier) {
     }
 }
 
+/** Says that this document is not kept. */
+@Composable
+private fun PrivateNote() {
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        val soft = MaterialTheme.colorScheme.onSurfaceVariant
+        Icon(Icons.Outlined.Lock, contentDescription = null, tint = soft, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(8.dp))
+        Text("민감 문서 · 닫으면 사진과 글이 사라져요", color = soft, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+/** Several pages have no single photo to cover, so only the text is hidden before it is shared. */
+@Composable
+private fun ShareHiddenDialog(text: String, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val found = remember(text) { PersonalInfo.find(text) }
+    val hidden = remember(text) { PersonalInfo.masked(text) }
+    fun share(what: String) {
+        ShareHelper.openShareSheet(context, what)
+        onDismiss()
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("개인정보를 가리고 공유할까요?") },
+        text = {
+            Column {
+                Text(
+                    if (found.isEmpty()) "찾은 개인정보가 없어요. 이름과 주소는 찾지 못하니 직접 확인하세요."
+                    else found.groupBy { it.kind }.entries.joinToString(", ") { (kind, all) -> "${kind.label} ${all.size}개" } + "를 *로 바꿨어요. 빠진 곳이 없는지 확인하세요.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    hidden,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 12.dp).heightIn(max = 280.dp).verticalScroll(rememberScrollState()),
+                )
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (found.isNotEmpty()) SecondaryButton(onClick = { share(text) }) { Text("그대로 공유") }
+                PrimaryButton(onClick = { share(hidden) }) { Text(if (found.isEmpty()) "공유" else "가리고 공유") }
+            }
+        },
+        dismissButton = { QuietButton(onClick = onDismiss) { Text("취소") } },
+    )
+}
+
 /** Displays merged text from multi-page batch capture or a PDF, to copy, share or save. */
 @Composable
 fun BatchResultScreen(
@@ -679,6 +754,7 @@ fun BatchResultScreen(
     var text by remember(s) { mutableStateOf(s.combinedText) }
     var edited by remember(s) { mutableStateOf(false) }
     KeepEdits(text, edited && !s.tagsOnly, onTextUsed)
+    var showHidden by remember { mutableStateOf(false) }
     var showSaveDialog by remember { mutableStateOf(false) }
 
     ScreenSurface(Modifier.imePadding()) {
@@ -689,6 +765,7 @@ fun BatchResultScreen(
         }
         ScreenTitle(title, onBack = onClose)
         Column(Modifier.fillMaxSize().padding(horizontal = Space.edge, vertical = 8.dp)) {
+            if (s.private) PrivateNote()
             OutlinedTextField(
                 colors = fieldColors(),
                 value = text,
@@ -696,7 +773,7 @@ fun BatchResultScreen(
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 textStyle = ReadingText,
             )
-            SmartActionChips(text)
+            RememberWord(s.combinedText, text, edited) { SmartActionChips(text) }
             Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PrimaryButton(
@@ -705,7 +782,7 @@ fun BatchResultScreen(
                     modifier = Modifier.weight(1f),
                 ) { ButtonLabel("복사") }
                 SecondaryButton(
-                    onClick = { ShareHelper.openShareSheet(context, text) },
+                    onClick = { if (s.private) showHidden = true else ShareHelper.openShareSheet(context, text) },
                     enabled = text.isNotBlank(),
                     modifier = Modifier.weight(1f),
                 ) { ButtonLabel("공유") }
@@ -732,9 +809,11 @@ fun BatchResultScreen(
             textEdited = text != s.combinedText,
             // Whoever opened a PDF has the PDF already.
             initialMode = if (s.pdfPages != null) null else PdfContentMode.PHOTO_AND_TEXT,
+            canShare = !s.private,
             onDismiss = { showSaveDialog = false },
         )
     }
+    if (showHidden) ShareHiddenDialog(text, onDismiss = { showHidden = false })
 }
 
 /** Saves the result as a text file or a PDF into a folder the user picks, or shares that file. */
@@ -745,6 +824,8 @@ internal fun SaveDialog(
     textEdited: Boolean,
     initialMode: PdfContentMode? = PdfContentMode.PHOTO_AND_TEXT,
     onAwaitSave: suspend () -> Unit = {},
+    /** Off for a private document: what is shared goes through 개인정보 가리기. */
+    canShare: Boolean = true,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -841,7 +922,7 @@ internal fun SaveDialog(
         },
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SecondaryButton(onClick = { doShare() }, enabled = !exporting) { Text("공유") }
+                if (canShare) SecondaryButton(onClick = { doShare() }, enabled = !exporting) { Text("공유") }
                 PrimaryButton(
                     onClick = { (if (mode == null) pickText else pickPdf).launch(safeName()) },
                     enabled = !exporting,

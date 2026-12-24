@@ -66,6 +66,7 @@ import com.snaptext.ui.theme.Space
 import com.snaptext.ui.theme.fieldColors
 import com.snaptext.ui.theme.quietRadioColors
 import com.snaptext.ui.theme.quietSwitchColors
+import com.snaptext.CollectionStore
 import com.snaptext.CreateLocalDocument
 import com.snaptext.HandwritingModel
 import com.snaptext.OpenLocalDocument
@@ -103,11 +104,17 @@ fun SettingsScreen(
 ) {
     var pickApp by remember { mutableStateOf(false) }
     var showHelp by remember { mutableStateOf(false) }
+    var showWords by remember { mutableStateOf(false) }
+    if (showWords) {
+        WordBookScreen(onClose = { showWords = false })
+        return
+    }
     if (showHelp) {
         HelpScreen(onClose = { showHelp = false })
         return
     }
     BackHandler(onBack = onClose)
+    val context = LocalContext.current
 
     ScreenSurface {
         ScreenTitle("설정", onBack = onClose) {
@@ -184,6 +191,14 @@ fun SettingsScreen(
                     checked = settings.mergeParagraphs,
                     onCheckedChange = { checked -> onChange { it.copy(mergeParagraphs = checked) } },
                 )
+            }
+
+            val words by remember { CollectionStore.get(context) }.words.items.collectAsState()
+            Section("내 단어장", if (words.isEmpty()) "자주 틀리는 이름과 용어를 알아서 고쳐요" else "${words.size}개를 알아서 고쳐요") {
+                Column(Modifier.padding(horizontal = 16.dp)) {
+                    Text("잘못 읽는 이름이나 용어를 한 번 넣어 두면 다음 사진부터 저절로 고쳐요.", style = MaterialTheme.typography.bodyMedium)
+                    QuietButton(onClick = { showWords = true }) { Text("단어장 열기") }
+                }
             }
 
             Section("PC로 보내기", settings.pcMethod.label) {

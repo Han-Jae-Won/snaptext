@@ -11,6 +11,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.snaptext.Backup
+import com.snaptext.CollectionStore
 import com.snaptext.HandwritingModel
 import com.snaptext.HashTags
 import com.snaptext.HistoryItem
@@ -33,6 +34,7 @@ import com.snaptext.ocr.MlKitOcr
 import com.snaptext.Settings
 import com.snaptext.SettingsRepository
 import com.snaptext.ShareHelper
+import com.snaptext.WordFixes
 import com.snaptext.ShotClock
 import com.snaptext.ShotStage
 import com.snaptext.SpeedLog
@@ -87,6 +89,8 @@ sealed interface OcrUiState {
         val wantsHandwriting: ReadMode? = null,
         /** With [reRecognizing]: the handwriting model is reading. */
         val readingHandwriting: Boolean = false,
+        /** Taken with "민감 문서" on: never put into history, and hidden before it is shared. */
+        val private: Boolean = false,
         /** Times this photo from the shutter on; null when it was not just taken. */
         val clock: ShotClock? = null,
     ) : OcrUiState
@@ -99,6 +103,8 @@ sealed interface OcrUiState {
         val historyId: Long? = null,
         /** [combinedText] holds only the tags, the record the whole text. */
         val tagsOnly: Boolean = false,
+        /** At least one page was taken with "민감 문서" on. */
+        val private: Boolean = false,
     ) : OcrUiState {
         val pageCount: Int get() = pages.size
     }
@@ -159,6 +165,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
     init {
         // Left over when the app was closed right after deleting.
         viewModelScope.launch(historyIo) { history.emptyTrash() }
+        deletePrivate()
         refreshHistory()
         // After the camera has started, so opening the app is not held up.
         viewModelScope.launch {
@@ -251,7 +258,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
     private val ocrSlots = Semaphore(MAX_PARALLEL_OCR)
 
     /** In quick or batch modes OCR runs in the background, so the camera stays free for the next shot. */
-    private val runsInBackground get() = _batchMode.value || settings.value.output != OutputMode.RESULT
+    private val runsInBackground get() = _batchMode.value || settings.value.outputNow != OutputMode.RESULT
 
     fun toggleBatchMode() {
         _batchMode.update { !it }
@@ -271,7 +278,9 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun joined(pages: List<PdfSourcePage>): OcrUiState.BatchDone {
         val combined = pages.joinToString("\n\n") { it.text }
         // Not to be stopped halfway: the pages' own records go away in the same step.
-        val record = if (pages.size < 2) null else withContext(NonCancellable + historyIo) {
+        // A private page has no record, and its text must not get into the record of the others.
+        val private = pages.any { it.historyId == null }
+        val record = if (pages.size < 2 || private) null else withContext(NonCancellable + historyIo) {
             runCatching { history.merge(pages.map { it.historyId }, pages.map { it.text }, combined) }
                 .onFailure { Log.e(TAG, "Joining the pages failed", it) }.getOrNull()
         }
@@ -283,11 +292,15 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
             if (tagsOnly) HashTags.join(combined) else combined,
             historyId = if (record != null) record.first else pages.singleOrNull()?.historyId,
             tagsOnly = tagsOnly,
+            private = private,
         )
     }
 
     /** Takes a page out of the collected ones; its own record stays in history. */
-    fun removeBatchPage(page: PdfSourcePage) = _batchPages.update { it - page }
+    fun removeBatchPage(page: PdfSourcePage) {
+        _batchPages.update { it - page }
+        if (page.historyId == null) page.photoFile?.delete()
+    }
 
     fun moveBatchPage(page: PdfSourcePage, by: Int) = _batchPages.update { list ->
         val from = list.indexOf(page)
@@ -298,6 +311,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
     fun clearBatch() {
         _batchPages.value = emptyList()
         _batchMode.value = false
+        forgetPrivate()
     }
 
     fun onCaptureStarted() {
@@ -322,7 +336,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
                     if (text.isBlank()) {
                         toast(nothingFound(done))
                     } else {
-                        val photoFile = done.historyId?.let { HistoryStore.photoFile(getApplication(), it) }
+                        val photoFile = pagePhoto(done)
                         val page = PdfSourcePage(text = text, photoFile = photoFile, scan = PdfScanText.of(done.result), historyId = done.historyId)
                         var count = 0
                         _batchPages.update { list -> (list + page).also { count = it.size } }
@@ -341,7 +355,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
             }
             return
         }
-        if (settings.value.output == OutputMode.PHOTO_SHARE) {
+        if (settings.value.outputNow == OutputMode.PHOTO_SHARE) {
             _pending.update { it + 1 }
             viewModelScope.launch {
                 try {
@@ -425,7 +439,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         }
         current.copy(
             result = reading.result,
-            historyId = remember(current.historyId, current.photo, reading.result),
+            historyId = if (current.private) null else remember(current.historyId, current.photo, reading.result),
             language = lang,
             tagsOnly = tagsOnly,
             // A print reading for tags or another language doesn't answer the offer.
@@ -439,7 +453,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         reread("Reading the original") { current ->
             val mode = if (current.result.handwriting) ReadMode.HANDWRITING else settings.value.readMode
             val reading = read(original, current.language, mode, current.tagsOnly)
-            val id = if (reading.result.text.isBlank()) current.historyId else current.historyId ?: history.newId()
+            val id = if (current.private || reading.result.text.isBlank()) current.historyId else current.historyId ?: history.newId()
             if (id != null && reading.result.text.isNotBlank()) saveToHistory(id, original, reading.result)
             current.copy(
                 result = reading.result, photo = original, original = null, historyId = id,
@@ -518,7 +532,14 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun read(photo: Bitmap, lang: OcrLanguage, mode: ReadMode, tagsOnly: Boolean): Reading =
         withHandwriting(photo, MlKitOcr.recognize(photo, lang, settings.value.mergeParagraphs, findTags = tagsOnly), lang, mode)
 
+    /** The better of [print] and a handwriting reading, with the words of "내 단어장" corrected. */
     private suspend fun withHandwriting(photo: Bitmap, print: OcrResult, lang: OcrLanguage, mode: ReadMode): Reading {
+        val reading = bestReading(photo, print, lang, mode)
+        val fixes = CollectionStore.get(getApplication()).wordFixes()
+        return Reading(WordFixes.apply(reading.result, fixes), reading.wantsHandwriting, reading.failed)
+    }
+
+    private suspend fun bestReading(photo: Bitmap, print: OcrResult, lang: OcrLanguage, mode: ReadMode): Reading {
         if (!HandwritingChoice.shouldTry(mode, lang, print)) return Reading(print)
         val files = handwriting.usableFiles() ?: return Reading(print, wantsHandwriting = mode)
         _state.update {
@@ -573,10 +594,11 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         foreground?.cancel()
         foreground = null
         _state.value = OcrUiState.Idle
+        forgetPrivate()
     }
 
     /**
-     * Runs OCR and saves the shot to history. The result is returned as soon as the text is read;
+     * Runs OCR and saves the shot to history, except a private one. The result is returned as soon as the text is read;
      * the photo is written in the background unless [waitForSave] (batch pages need the file for the PDF).
      */
     private suspend fun recognize(
@@ -608,9 +630,10 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         // Only numbers in the log: the text itself can hold account or ID numbers.
         Log.i(TAG, "OCR ${result.elapsedMs}ms boxes=${result.boxCount} size=${result.imageWidth}x${result.imageHeight} chars=${result.text.length}")
         val done = OcrUiState.Done(
-            result, photo, null, s.language, tagsOnly = tagsOnly, original = original, wantsHandwriting = reading.wantsHandwriting, clock = clock,
+            result, photo, null, s.language, tagsOnly = tagsOnly, original = original, wantsHandwriting = reading.wantsHandwriting,
+            private = s.privateMode, clock = clock,
         )
-        if (result.text.isBlank()) return done
+        if (result.text.isBlank() || done.private) return done
         val id = history.newId()
         val save = saveToHistory(id, photo, result.text, result.handwriting, trim = trim)
         if (waitForSave) save.join()
@@ -629,6 +652,36 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
     } catch (e: Throwable) {
         Log.e(TAG, "Straightening failed", e)
         null
+    }
+
+    /** The photo of a collected page: the one in history, or for a private page a copy that lasts until the result is closed. */
+    private suspend fun pagePhoto(done: OcrUiState.Done): File? {
+        done.historyId?.let { return HistoryStore.photoFile(getApplication(), it) }
+        if (!done.private) return null
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val scaled = HistoryStore.scaledForStorage(done.photo)
+                try {
+                    File.createTempFile("page", ".jpg", privateDir.apply { mkdirs() })
+                        .also { file -> file.outputStream().use { scaled.compress(Bitmap.CompressFormat.JPEG, 85, it) } }
+                } finally {
+                    if (scaled !== done.photo) scaled.recycle()
+                }
+            }.onFailure { Log.e(TAG, "Keeping a private page failed", it) }.getOrNull()
+        }
+    }
+
+    private val privateDir get() = File(getApplication<Application>().cacheDir, "private_pages")
+
+    /** Deletes the copies of private pages, unless some are still being collected. */
+    private fun forgetPrivate() {
+        if (_batchPages.value.isEmpty() && _pending.value == 0) deletePrivate()
+    }
+
+    private fun deletePrivate() {
+        // Listed right now, so nothing written from here on is lost.
+        val old = privateDir.listFiles().orEmpty()
+        if (old.isNotEmpty()) viewModelScope.launch(Dispatchers.IO) { old.forEach { it.deleteRecursively() } }
     }
 
     /** Writes a shot to history in the background; [awaitHistorySave] waits for it. */
@@ -658,7 +711,10 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Why there is nothing to hand over: no text at all, or text without any # tag. */
     private fun nothingFound(done: OcrUiState.Done) =
-        if (done.result.text.isBlank()) "인식된 텍스트가 없습니다." + warnings(done) else "# 태그를 찾지 못했어요. 전체 글은 최근 기록에 있어요."
+        if (done.result.text.isBlank()) "인식된 텍스트가 없습니다." + warnings(done) else noTags(done.private)
+
+    private fun noTags(private: Boolean) =
+        if (private) "# 태그를 찾지 못했어요." else "# 태그를 찾지 못했어요. 전체 글은 최근 기록에 있어요."
 
     /** What the user should know when no result screen is shown. */
     private fun warnings(done: OcrUiState.Done) = buildString {
@@ -725,7 +781,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
                     if (done.result.text.isBlank()) {
                         empty++
                     } else {
-                        val file = done.historyId?.let { HistoryStore.photoFile(getApplication(), it) }
+                        val file = pagePhoto(done)
                         pages += PdfSourcePage(done.result.text, file, PdfScanText.of(done.result), done.historyId)
                     }
                     setOf(bitmap, done.photo).forEach { if (it !== shown) it.recycle() }
@@ -785,7 +841,8 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
                 return recognize(bitmap, s.tagsOnly, straighten = false, exactText = withContext(Dispatchers.IO) { pdf.text(0) })
             }
             val count = minOf(pdf.count, PdfPages.MAX_PAGES)
-            val dir = withContext(Dispatchers.IO) { newPdfPageDir() }
+            val dir = if (s.privateMode) File(privateDir, "pdf${System.currentTimeMillis()}") else withContext(Dispatchers.IO) { newPdfPageDir() }
+            withContext(Dispatchers.IO) { dir.mkdirs() }
             val pages = mutableListOf<PdfSourcePage>()
             var handwriting = false
             var modelMissing = false
@@ -806,14 +863,14 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
             }
             val combined = pages.map { it.text }.filter { it.isNotBlank() }.joinToString("\n\n")
             if (combined.isBlank()) return OcrUiState.Error("PDF에서 글자를 찾지 못했어요.")
-            val id = history.newId()
+            val id = if (s.privateMode) null else history.newId()
             // One record for the whole PDF, so a long one doesn't push the photos out of the history.
-            withContext(Dispatchers.IO) { pages.first().photoFile?.let { HistoryStore.thumbnail(it, HistoryStore.MAX_PHOTO_SIDE) } }
+            if (id != null) withContext(Dispatchers.IO) { pages.first().photoFile?.let { HistoryStore.thumbnail(it, HistoryStore.MAX_PHOTO_SIDE) } }
                 ?.let { saveToHistory(id, it, combined, handwriting, pages = count) }
             val text = if (s.tagsOnly) HashTags.join(combined) else combined
-            if (text.isBlank()) toast("# 태그를 찾지 못했어요. 전체 글은 최근 기록에 있어요.")
+            if (text.isBlank()) toast(noTags(s.privateMode))
             if (modelMissing) toast("손글씨로 읽으려면 설정에서 손글씨 인식 파일을 받아 주세요.")
-            return OcrUiState.BatchDone(pages, text, pdfPages = pdf.count, historyId = id, tagsOnly = s.tagsOnly)
+            return OcrUiState.BatchDone(pages, text, pdfPages = pdf.count, historyId = id, tagsOnly = s.tagsOnly, private = s.privateMode)
         } finally {
             withContext(NonCancellable + Dispatchers.IO) { pdf.close() }
         }
@@ -951,6 +1008,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
 
     fun reset() {
         _state.value = OcrUiState.Idle
+        forgetPrivate()
     }
 
     private companion object {

@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.drawable.Drawable
+import android.os.PersistableBundle
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import java.io.File
@@ -17,7 +18,13 @@ data class ShareTarget(val packageName: String, val label: String, val icon: Dra
 object ShareHelper {
     fun copyToClipboard(context: Context, text: String, toast: String = "클립보드에 복사되었습니다.") {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("SnapText OCR", text))
+        val clip = ClipData.newPlainText("SnapText OCR", text)
+        if (SettingsRepository.get(context).settings.value.privateMode) {
+            // Keyboards and the copy notice of the system then don't show the text. The name of
+            // ClipDescription.EXTRA_IS_SENSITIVE, which older Android versions don't have.
+            clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+        }
+        clipboard.setPrimaryClip(clip)
         Toast.makeText(context, toast, Toast.LENGTH_SHORT).show()
     }
 

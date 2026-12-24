@@ -61,6 +61,7 @@ import com.snaptext.ui.theme.AppShape
 import com.snaptext.ui.theme.QuietButton
 import com.snaptext.ui.theme.ScreenSurface
 import com.snaptext.ui.theme.ScreenTitle
+import com.snaptext.ui.theme.SecondaryButton
 import com.snaptext.ui.theme.Space
 import com.snaptext.ui.theme.fieldColors
 import com.snaptext.HistoryItem
@@ -99,6 +100,11 @@ fun HistoryScreen(
     var showCollection by remember { mutableStateOf(false) }
     if (showCollection) {
         CollectionScreen(onClose = { showCollection = false })
+        return
+    }
+    var comparing by remember { mutableStateOf<List<HistoryItem>>(emptyList()) }
+    if (comparing.size == 2) {
+        CompareRecords(comparing[0], comparing[1], onClose = { comparing = emptyList() })
         return
     }
     val context = LocalContext.current
@@ -148,6 +154,12 @@ fun HistoryScreen(
                 ScreenTitle("최근 기록", onBack = onClose) {
                     QuietButton(onClick = { showCollection = true }) { Text("모음") }
                 }
+            }
+            if (picked.size == 2) {
+                SecondaryButton(
+                    onClick = { comparing = items.filter { it.id in picked }; picked = emptySet() },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = Space.edge, vertical = 4.dp),
+                ) { Text("두 기록에서 바뀐 곳 찾기") }
             }
             if (items.isNotEmpty()) {
                 OutlinedTextField(
