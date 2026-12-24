@@ -200,3 +200,33 @@ fun CompareWithScreen(items: List<HistoryItem>, current: Long?, onPick: (History
         }
     }
 }
+
+/** Compares the text on screen with a record that the user picks. [id] is its own record, null for one that has none. */
+@Composable
+fun CompareTool(text: String, id: Long?, items: List<HistoryItem>, onClose: () -> Unit) {
+    var other by remember { mutableStateOf<HistoryItem?>(null) }
+    val picked = other
+    if (picked == null) {
+        CompareWithScreen(items, id, onPick = { other = it }, onClose = onClose)
+        return
+    }
+    val theirs = recordVersion(picked) ?: return
+    val own = Version(if (id == null) "지금 찍은 글" else formatDate(id), text)
+    val ownIsNewer = id == null || id > picked.id
+    CompareScreen(if (ownIsNewer) theirs else own, if (ownIsNewer) own else theirs, onClose = { other = null })
+}
+
+/** Compares two records, the older one first. */
+@Composable
+fun CompareRecords(a: HistoryItem, b: HistoryItem, onClose: () -> Unit) {
+    val before = recordVersion(if (a.id < b.id) a else b) ?: return
+    val after = recordVersion(if (a.id < b.id) b else a) ?: return
+    CompareScreen(before, after, onClose)
+}
+
+/** Null until its text is loaded. */
+@Composable
+private fun recordVersion(item: HistoryItem): Version? {
+    val text by produceState<String?>(null, item) { value = withContext(Dispatchers.IO) { item.text } }
+    return text?.let { Version(formatDate(item.id), it) }
+}

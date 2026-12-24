@@ -60,7 +60,7 @@ fun BatchPagesScreen(
     ScreenSurface {
         ScreenTitle("모은 사진 ${pages.size}장", onBack = onClose)
         Text(
-            "이 순서대로 합쳐요. 빼도 사진은 최근 기록에 남아요.",
+            "이 순서대로 합쳐요. " + if (pages.any { it.historyId == null }) "민감 문서로 찍은 장은 빼면 사라져요." else "빼도 사진은 최근 기록에 남아요.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = Space.edge),
@@ -70,7 +70,7 @@ fun BatchPagesScreen(
             contentPadding = PaddingValues(horizontal = Space.edge, vertical = Space.item),
             verticalArrangement = Arrangement.spacedBy(Space.item),
         ) {
-            itemsIndexed(pages, key = { i, page -> page.historyId ?: -i.toLong() }) { i, page ->
+            itemsIndexed(pages, key = { i, page -> page.historyId ?: page.photoFile?.path ?: -i }) { i, page ->
                 AppCard(Modifier.animateItem()) {
                     Row(Modifier.padding(start = 12.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         val photo by produceState<Bitmap?>(null, page.photoFile) {

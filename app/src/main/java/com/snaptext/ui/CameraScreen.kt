@@ -71,6 +71,7 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.QrCode2
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tune
@@ -279,7 +280,7 @@ private fun CameraContent(
     val cameraFree = hasPermission && state is OcrUiState.Idle && !showHistory && !showSettings && !showPages && shelf == null && settings.onboarded
     val findActive = cameraFree && finding
     val cameraVisible = cameraFree && !finding
-    val liveScanActive = cameraVisible && (settings.livePreview || settings.autoCapture) && (batchMode || settings.output != OutputMode.PHOTO_SHARE)
+    val liveScanActive = cameraVisible && (settings.livePreview || settings.autoCapture) && (batchMode || settings.outputNow != OutputMode.PHOTO_SHARE)
 
     LaunchedEffect(liveScanActive) {
         if (!liveScanActive) liveScan = null
@@ -292,7 +293,7 @@ private fun CameraContent(
     val overSurface = state is OcrUiState.Done || state is OcrUiState.BatchDone || showHistory || showSettings || showPages || shelf != null
     SystemBarIcons(darkIcons = surfaceIsLight && overSurface)
 
-    val currentMode = if (batchMode) CaptureMode.BATCH else when (settings.output) {
+    val currentMode = if (batchMode) CaptureMode.BATCH else when (settings.outputNow) {
         OutputMode.RESULT -> CaptureMode.RESULT
         OutputMode.AUTO_COPY -> CaptureMode.COPY
         OutputMode.APP -> CaptureMode.APP
@@ -303,6 +304,12 @@ private fun CameraContent(
         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
         if (mode == CaptureMode.BATCH) {
             if (!batchMode) vm.toggleBatchMode()
+            return
+        }
+        if (settings.privateMode) {
+            // The mode chosen before comes back when it is switched off.
+            if (mode == CaptureMode.RESULT) vm.toggleBatchMode()
+            else Toast.makeText(context, "민감 문서를 켠 동안에는 결과를 먼저 보여 줘요.", Toast.LENGTH_SHORT).show()
             return
         }
         if (mode == CaptureMode.APP && settings.targetPackage.isNullOrEmpty()) {
@@ -319,6 +326,11 @@ private fun CameraContent(
             else -> OutputMode.RESULT
         }
         vm.updateSettings { it.copy(output = output) }
+    }
+
+    fun setPrivate(on: Boolean) {
+        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        vm.updateSettings { it.copy(privateMode = on) }
     }
 
     fun setReadMode(mode: ReadMode) {
@@ -564,6 +576,8 @@ private fun CameraContent(
                     CameraTools(
                         readMode = settings.readMode.takeIf { currentMode != CaptureMode.PHOTO },
                         onReadMode = ::setReadMode,
+                        private = settings.privateMode,
+                        onPrivate = ::setPrivate,
                         onFind = { finding = true },
                         onExposure = if (exposureRange != null) ({ showExposure = true }) else null,
                     )
@@ -619,7 +633,7 @@ private fun CameraContent(
             ) {
                 Progress(size = 16.dp, color = OnCamera.ink)
                 Spacer(Modifier.size(8.dp))
-                val pendingText = if (!batchMode && settings.output == OutputMode.PHOTO_SHARE) {
+                val pendingText = if (!batchMode && settings.outputNow == OutputMode.PHOTO_SHARE) {
                     "사진 준비 중…"
                 } else if (pending == 1) {
                     "읽는 중…"
@@ -683,12 +697,14 @@ private fun CameraContent(
                 modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 124.dp),
             )
             // Only what differs from the usual is worth a place here. "사진 공유" reads no text.
-            if (currentMode != CaptureMode.PHOTO && settings.readMode != ReadMode.AUTO) {
-                ReadModePill(
-                    settings.readMode,
-                    onClear = { setReadMode(ReadMode.AUTO) },
-                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 176.dp),
-                )
+            Row(
+                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 176.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (settings.privateMode) CameraPill("민감 문서 · 기록 안 남김", "민감 문서 끄기", onClear = { setPrivate(false) })
+                if (currentMode != CaptureMode.PHOTO && settings.readMode != ReadMode.AUTO) {
+                    CameraPill("${settings.readMode.label}로 읽기", "알아서 읽기로 바꾸기", onClear = { setReadMode(ReadMode.AUTO) })
+                }
             }
         }
 
@@ -814,6 +830,7 @@ private fun CameraContent(
                     onSendToPc = vm::sendToPc,
                     returnAfterSend = settings.returnAfterSend,
                     onReadBoard = { vm.readBoard(s.photo, it, s.language) },
+                    records = historyItems,
                     onSent = { vm.shotUsed(s.clock) },
                 )
             }
@@ -890,7 +907,7 @@ private fun CameraContent(
             AlertDialog(
                 onDismissRequest = { clearPages = false },
                 title = { Text("모은 ${batchPages.size}장을 비울까요?") },
-                text = { Text("찍은 사진과 글은 최근 기록에 남아요.") },
+                text = { Text(if (batchPages.any { it.historyId == null }) "민감 문서로 찍은 장은 사라져요." else "찍은 사진과 글은 최근 기록에 남아요.") },
                 confirmButton = { QuietButton(onClick = { clearPages = false; vm.clearBatch() }) { Text("비우기") } },
                 dismissButton = { QuietButton(onClick = { clearPages = false }) { Text("취소") } },
             )
@@ -1233,7 +1250,14 @@ private fun ModeTabs(
 
 /** What is needed now and then: looking for words, the brightness, and what kind of writing to read. */
 @Composable
-private fun CameraTools(readMode: ReadMode?, onReadMode: (ReadMode) -> Unit, onFind: () -> Unit, onExposure: (() -> Unit)?) {
+private fun CameraTools(
+    readMode: ReadMode?,
+    onReadMode: (ReadMode) -> Unit,
+    private: Boolean,
+    onPrivate: (Boolean) -> Unit,
+    onFind: () -> Unit,
+    onExposure: (() -> Unit)?,
+) {
     var open by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { open = true }) { Icon(Icons.Outlined.Tune, contentDescription = "카메라 도구", tint = OnCamera.ink) }
@@ -1250,6 +1274,17 @@ private fun CameraTools(readMode: ReadMode?, onReadMode: (ReadMode) -> Unit, onF
                     onClick = { open = false; onExposure() },
                 )
             }
+            DropdownMenuItem(
+                text = {
+                    Column {
+                        Text("민감 문서")
+                        Text("기록에 남기지 않아요", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                },
+                leadingIcon = { Icon(if (private) Icons.Outlined.Check else Icons.Outlined.Lock, contentDescription = null) },
+                modifier = Modifier.semantics { selected = private },
+                onClick = { open = false; onPrivate(!private) },
+            )
             if (readMode != null) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 ReadMode.entries.forEach { mode ->
@@ -1266,16 +1301,16 @@ private fun CameraTools(readMode: ReadMode?, onReadMode: (ReadMode) -> Unit, onF
     }
 }
 
-/** Says that only print or only handwriting is read; a tap goes back to choosing by itself. */
+/** Says what is set differently from the usual; a tap sets it back. */
 @Composable
-private fun ReadModePill(mode: ReadMode, onClear: () -> Unit, modifier: Modifier = Modifier) {
+private fun CameraPill(text: String, clearLabel: String, onClear: () -> Unit) {
     Row(
-        modifier.clip(AppShape).background(OnCamera.shade)
-            .clickable(role = Role.Button, onClickLabel = "알아서 읽기로 바꾸기", onClick = onClear)
+        Modifier.clip(AppShape).background(OnCamera.shade)
+            .clickable(role = Role.Button, onClickLabel = clearLabel, onClick = onClear)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("${mode.label}로 읽기", color = OnCamera.ink, style = MaterialTheme.typography.bodySmall)
+        Text(text, color = OnCamera.ink, style = MaterialTheme.typography.bodySmall)
         Spacer(Modifier.width(8.dp))
         Icon(Icons.Outlined.Close, contentDescription = null, tint = OnCamera.ink, modifier = Modifier.size(16.dp))
     }

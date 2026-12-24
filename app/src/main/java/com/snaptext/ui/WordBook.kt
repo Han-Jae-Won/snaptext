@@ -48,10 +48,10 @@ import kotlinx.coroutines.withContext
 
 /**
  * After a misread word was corrected by hand, offers to correct it on every photo from now on. [read] is the text
- * as the app showed it, [text] what the user made of it.
+ * as the app showed it, [text] what the user made of it. While there is nothing to offer, [otherwise] is shown.
  */
 @Composable
-internal fun RememberWord(read: String, text: String, edited: Boolean) {
+internal fun RememberWord(read: String, text: String, edited: Boolean, otherwise: @Composable () -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val store = remember { CollectionStore.get(context) }
@@ -65,7 +65,12 @@ internal fun RememberWord(read: String, text: String, edited: Boolean) {
         delay(1200)
         found = withContext(Dispatchers.Default) { WordFixes.learn(read, text) }
     }
-    val (wrong, right) = found.firstOrNull { pair -> pair !in declined && known.none { it.wrong == pair.first && it.right == pair.second } } ?: return
+    val offer = found.firstOrNull { pair -> pair !in declined && known.none { it.wrong == pair.first && it.right == pair.second } }
+    if (offer == null) {
+        otherwise()
+        return
+    }
+    val (wrong, right) = offer
     AppCard(Modifier.padding(top = 8.dp)) {
         Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
