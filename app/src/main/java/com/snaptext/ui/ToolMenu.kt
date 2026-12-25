@@ -75,7 +75,7 @@ internal class ToolItem(
     val onClick: () -> Unit,
 )
 
-private val Tool.icon: ImageVector
+internal val Tool.icon: ImageVector
     get() = when (this) {
         Tool.LANGUAGE -> Icons.Outlined.Language
         Tool.HANDWRITING -> Icons.Outlined.Draw

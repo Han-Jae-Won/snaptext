@@ -116,6 +116,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -128,6 +129,7 @@ import com.snaptext.ui.theme.QuietMenu
 import com.snaptext.ui.theme.Space
 import com.snaptext.ui.theme.appTween
 import com.snaptext.ui.theme.pressScale
+import com.snaptext.DailyTip
 import com.snaptext.IncomingFiles
 import com.snaptext.LaunchAction
 import com.snaptext.OpenLocalDocument
@@ -140,6 +142,7 @@ import com.snaptext.ocr.LiveCode
 import com.snaptext.ocr.LiveScanResult
 import com.snaptext.ShareHelper
 import com.snaptext.SmartActions
+import com.snaptext.ToolUse
 import com.snaptext.connectWifi
 import android.content.Intent
 import android.net.Uri
@@ -150,6 +153,7 @@ import com.snaptext.ocr.ReadMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
@@ -488,6 +492,31 @@ private fun CameraContent(
         }
     }
 
+    // 또박이 comes once a day, a moment after the camera is there, and leaves as soon as a photo is taken or
+    // another screen opens. Gone within two seconds, it was hardly read, so it comes back the next time.
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    LifecycleResumeEffect(Unit) {
+        today = LocalDate.now()
+        onPauseOrDispose {}
+    }
+    var tip by remember { mutableStateOf<DailyTip?>(null) }
+    var tipGreets by remember { mutableStateOf(false) }
+    fun tipTold(told: DailyTip) = vm.updateSettings { it.copy(tipDay = today.toString(), lastTip = told.name) }
+    val tipWelcome = cameraVisible && settings.dailyTip && !settings.privateMode && !batchMode && pending == 0
+    LaunchedEffect(tipWelcome, today) {
+        if (!tipWelcome) {
+            tip = null
+        } else if (DailyTip.due(settings, today)) {
+            kotlinx.coroutines.delay(800)
+            val last = DailyTip.named(settings.lastTip)
+            val next = DailyTip.next(last, ToolUse.get(context).counts.value.keys)
+            tipGreets = settings.lastTip == null
+            tip = next
+            kotlinx.coroutines.delay(2000)
+            if (tip == next) tipTold(next)
+        }
+    }
+
     // Volume keys act as a shutter while the camera is showing.
     val canShootByKey by rememberUpdatedState(cameraVisible)
     DisposableEffect(hasPermission) {
@@ -708,6 +737,16 @@ private fun CameraContent(
             }
         }
 
+        tip?.let { told ->
+            DailyTipCard(
+                told,
+                Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
+                    .padding(start = 12.dp, end = Space.edge, bottom = if (settings.readMode != ReadMode.AUTO) 224.dp else 184.dp),
+                greeting = DailyTip.HELLO.takeIf { tipGreets },
+                onClose = { tip = null; tipTold(told) },
+            )
+        }
+
         // Shutter
         if (hasPermission && !findActive) {
             val source = remember { MutableInteractionSource() }
@@ -924,7 +963,10 @@ private fun CameraContent(
                 modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 72.dp),
             )
         }
-        if (!settings.onboarded) Onboarding(onDone = { vm.updateSettings { it.copy(onboarded = true) } })
+        if (!settings.onboarded) Onboarding(
+            // Enough was explained for one day.
+            onDone = { vm.updateSettings { it.copy(onboarded = true, tipDay = LocalDate.now().toString()) } },
+        )
     }
 }
 
