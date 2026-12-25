@@ -3,13 +3,16 @@ package com.snaptext.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -23,7 +26,6 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -84,6 +86,14 @@ fun CollectionScreen(start: Shelf? = null, onClose: () -> Unit) {
         Shelf.QUOTES to quotes.firstOrNull()?.id, Shelf.LEDGER to expenses.firstOrNull()?.id, Shelf.QUIZ to decks.firstOrNull()?.id,
         Shelf.COUPON to coupons.firstOrNull()?.id,
     ).maxBy { it.second ?: 0L }.first
+    val deletion = rememberDeletion()
+    val scope = rememberCoroutineScope()
+    fun delete(what: String, take: suspend () -> (suspend () -> Boolean)?) {
+        scope.launch {
+            val restore = take()
+            if (restore == null) toast(context, SAVE_FAILED) else deletion.gone = Deletion.Gone(what, restore)
+        }
+    }
     var playing by remember { mutableStateOf<Long?>(null) }
     decks.firstOrNull { it.id == playing }?.let { deck ->
         QuizScreen(deck, store, onClose = { playing = null })
@@ -96,25 +106,28 @@ fun CollectionScreen(start: Shelf? = null, onClose: () -> Unit) {
     }
     var showing by remember { mutableStateOf<Long?>(null) }
     coupons.firstOrNull { it.id == showing }?.let { coupon ->
-        CouponScreen(coupon, store, onClose = { showing = null })
+        CouponScreen(coupon, store, onDelete = { delete("쿠폰을 지웠어요") { store.takeCoupon(coupon.id) } }, onClose = { showing = null })
         return
     }
     BackHandler(onBack = onClose)
+    Box(Modifier.fillMaxSize()) {
     ScreenSurface {
-        ScreenTitle("모음", onBack = onClose)
+        ScreenTitle("모아 둔 것", onBack = onClose)
         Row(Modifier.padding(horizontal = Space.edge), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Shelf.entries.forEach { ChoiceChip(selected = it == shelf, onClick = { chosen = it }, label = { Text(it.label) }) }
         }
         when (shelf) {
-            Shelf.QUOTES -> QuoteList(quotes, store, onDraw = { drawing = it })
-            Shelf.LEDGER -> Ledger(expenses, store)
-            Shelf.QUIZ -> DeckList(decks, store, onPlay = { playing = it.id })
+            Shelf.QUOTES -> QuoteList(quotes, onDraw = { drawing = it }, onDelete = { q -> delete("문장을 지웠어요") { store.quotes.take(q.id) } })
+            Shelf.LEDGER -> Ledger(expenses, onDelete = { e -> delete("${e.store.ifEmpty { "영수증" }} ${Amounts.format(e.amount)}을 지웠어요") { store.expenses.take(e.id) } })
+            Shelf.QUIZ -> DeckList(decks, onPlay = { playing = it.id }, onDelete = { d -> delete("퀴즈를 지웠어요") { store.decks.take(d.id) } })
             Shelf.COUPON -> if (coupons.isEmpty()) {
                 Empty("쿠폰이나 기프티콘을 찍거나 불러온 다음, 글 아래의 \"끝나기 전에 알림 받기\"를 눌러 보세요.")
             } else {
                 CouponList(coupons, onOpen = { showing = it.id })
             }
         }
+    }
+        DeletionNotice(deletion, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp))
     }
 }
 
@@ -135,28 +148,8 @@ private fun SmallIcon(icon: ImageVector, label: String, onClick: () -> Unit) {
     }
 }
 
-/** Nothing here can be brought back, so deleting asks first. */
-@Composable
-internal fun ConfirmDelete(what: String, onDismiss: () -> Unit, delete: suspend () -> Boolean) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("지울까요?") },
-        text = { Text(what, maxLines = 4, overflow = TextOverflow.Ellipsis) },
-        confirmButton = {
-            QuietButton(onClick = {
-                scope.launch {
-                    if (!delete()) toast(context, SAVE_FAILED)
-                    onDismiss()
-                }
-            }) { Text("삭제") }
-        },
-        dismissButton = { QuietButton(onClick = onDismiss) { Text("취소") } },
-    )
-}
-
-private val listPadding = PaddingValues(horizontal = Space.edge, vertical = Space.item)
+// Room at the end, so the line with "되돌리기" hides nothing.
+private val listPadding = PaddingValues(start = Space.edge, end = Space.edge, top = Space.item, bottom = 88.dp)
 
 // ---------------------------------------------------------------- Book sentences
 
@@ -164,12 +157,11 @@ private fun Quote.source() = listOf(book, date.label()).filter { it.isNotEmpty()
 private fun Quote.asText() = if (book.isEmpty()) text else "$text\n- $book"
 
 @Composable
-private fun QuoteList(quotes: List<Quote>, store: CollectionStore, onDraw: (Quote) -> Unit) {
+private fun QuoteList(quotes: List<Quote>, onDraw: (Quote) -> Unit, onDelete: (Quote) -> Unit) {
     val context = LocalContext.current
-    var deleting by remember { mutableStateOf<Quote?>(null) }
     val canAddWidget = remember { QuoteWidget.canAdd(context) }
     if (quotes.isEmpty()) {
-        Empty("마음에 드는 문장을 찍고, 결과 화면의 ··· 메뉴에서 \"모든 기능\", \"책 문장 모으기\"를 눌러 보세요.")
+        Empty("마음에 드는 문장을 찍고, 결과 화면의 \"더 하기\"에서 \"책 문장 모으기\"를 눌러 보세요.")
         return
     }
     LazyColumn(contentPadding = listPadding, verticalArrangement = Arrangement.spacedBy(Space.item)) {
@@ -198,18 +190,17 @@ private fun QuoteList(quotes: List<Quote>, store: CollectionStore, onDraw: (Quot
                     SmallIcon(Icons.Outlined.Image, "문장 카드 만들기") { onDraw(q) }
                     SmallIcon(Icons.Outlined.ContentCopy, "복사") { ShareHelper.copyToClipboard(context, q.asText(), "문장을 복사했어요.") }
                     SmallIcon(Icons.Outlined.Share, "공유") { ShareHelper.openShareSheet(context, q.asText()) }
-                    SmallIcon(Icons.Outlined.Delete, "삭제") { deleting = q }
+                    SmallIcon(Icons.Outlined.Delete, "삭제") { onDelete(q) }
                 }
             }
         }
     }
-    deleting?.let { q -> ConfirmDelete(q.text, onDismiss = { deleting = null }) { store.quotes.remove(q.id) } }
 }
 
 // ---------------------------------------------------------------- Ledger
 
 @Composable
-private fun ColumnScope.Ledger(expenses: List<Expense>, store: CollectionStore) {
+private fun ColumnScope.Ledger(expenses: List<Expense>, onDelete: (Expense) -> Unit) {
     val context = LocalContext.current
     if (expenses.isEmpty()) {
         Empty("영수증을 찍고, 글 아래의 \"가계부에 적기\"를 눌러 보세요.")
@@ -223,7 +214,6 @@ private fun ColumnScope.Ledger(expenses: List<Expense>, store: CollectionStore) 
     }
     val shown = expenses.filter { YearMonth.from(it.date) == month }.sortedWith(compareByDescending<Expense> { it.date }.thenByDescending { it.id })
     var editing by remember { mutableStateOf<Expense?>(null) }
-    var deleting by remember { mutableStateOf<Expense?>(null) }
 
     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = { chosen = month.minusMonths(1) }) { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, contentDescription = "지난달") }
@@ -262,22 +252,18 @@ private fun ColumnScope.Ledger(expenses: List<Expense>, store: CollectionStore) 
     editing?.let { e ->
         ExpenseDialog(
             title = "고치기", start = e, amount = e.amount, date = e.date, shop = e.store, sourceId = e.sourceId,
-            onDelete = { editing = null; deleting = e },
+            onDelete = { editing = null; onDelete(e) },
             onDismiss = { editing = null },
         )
-    }
-    deleting?.let { e ->
-        ConfirmDelete("${e.store.ifEmpty { "영수증" }} ${Amounts.format(e.amount)}", onDismiss = { deleting = null }) { store.expenses.remove(e.id) }
     }
 }
 
 // ---------------------------------------------------------------- Quiz
 
 @Composable
-private fun DeckList(decks: List<QuizDeck>, store: CollectionStore, onPlay: (QuizDeck) -> Unit) {
-    var deleting by remember { mutableStateOf<QuizDeck?>(null) }
+private fun DeckList(decks: List<QuizDeck>, onPlay: (QuizDeck) -> Unit, onDelete: (QuizDeck) -> Unit) {
     if (decks.isEmpty()) {
-        Empty("외울 글을 찍고, 결과 화면의 ··· 메뉴에서 \"모든 기능\", \"퀴즈 카드\"를 눌러 보세요.")
+        Empty("외울 글을 찍고, 결과 화면의 \"더 하기\"에서 \"퀴즈 카드\"를 눌러 보세요.")
         return
     }
     val context = LocalContext.current
@@ -300,12 +286,11 @@ private fun DeckList(decks: List<QuizDeck>, store: CollectionStore, onPlay: (Qui
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    SmallIcon(Icons.Outlined.Delete, "삭제") { deleting = deck }
+                    SmallIcon(Icons.Outlined.Delete, "삭제") { onDelete(deck) }
                 }
             }
         }
     }
-    deleting?.let { d -> ConfirmDelete(d.title, onDismiss = { deleting = null }) { store.decks.remove(d.id) } }
 }
 
 /** One card at a time: think, look at the answer, say whether it was known. */

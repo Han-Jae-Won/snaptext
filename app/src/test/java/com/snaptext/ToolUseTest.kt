@@ -8,19 +8,19 @@ class ToolUseTest {
 
     @Test
     fun startsWithTheUsualTools() {
-        assertEquals(listOf(Tool.TRANSLATE, Tool.REDACT, Tool.TABLE, Tool.FILE), ToolUse.front(all, emptyMap()))
+        assertEquals(listOf(Tool.CHAT, Tool.TRANSLATE, Tool.REDACT, Tool.SEND_PC, Tool.TABLE, Tool.FILE), ToolUse.front(all, emptyMap()))
     }
 
     @Test
     fun aHabitComesToTheFrontButOneTryDoesNot() {
         assertEquals(ToolUse.front(all, emptyMap()), ToolUse.front(all, mapOf(Tool.SPEAK to 1)))
-        assertEquals(listOf(Tool.TRANSLATE, Tool.SPEAK, Tool.TABLE, Tool.FILE), ToolUse.front(all, mapOf(Tool.SPEAK to 2)))
+        assertEquals(listOf(Tool.CHAT, Tool.TRANSLATE, Tool.SPEAK, Tool.REDACT, Tool.SEND_PC, Tool.FILE), ToolUse.front(all, mapOf(Tool.SPEAK to 2)))
     }
 
     @Test
     fun theMostUsedOnesWinAndKeepTheirPlaces() {
-        val counts = mapOf(Tool.COUPON to 9, Tool.QUIZ to 3, Tool.SPEAK to 5, Tool.NOUNS to 4, Tool.TAGS to 2)
-        val front = listOf(Tool.SPEAK, Tool.NOUNS, Tool.QUIZ, Tool.COUPON)
+        val counts = mapOf(Tool.COUPON to 9, Tool.QUIZ to 3, Tool.SPEAK to 5, Tool.NOUNS to 4, Tool.TAGS to 2, Tool.FILE to 6, Tool.TABLE to 7)
+        val front = listOf(Tool.SPEAK, Tool.NOUNS, Tool.TABLE, Tool.FILE, Tool.QUIZ, Tool.COUPON)
         assertEquals(front, ToolUse.front(all, counts))
         assertEquals(front, ToolUse.front(all, counts + (Tool.QUIZ to 20)))
     }

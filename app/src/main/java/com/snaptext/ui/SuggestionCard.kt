@@ -13,6 +13,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.ConfirmationNumber
 import androidx.compose.material.icons.outlined.PersonAdd
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -37,13 +38,20 @@ import com.snaptext.execute
 import com.snaptext.ui.theme.AppCard
 
 /**
- * What the text can be used for right away: one large button when it is clearly a receipt, a coupon or a business
- * card, and the small buttons for the numbers, dates and links in it.
+ * What the text can be used for right away: one large button when it is clearly a receipt, a coupon, a business
+ * card or something with an ID number, and the small buttons for the numbers, dates and links in it.
  */
 @Composable
-internal fun NextSteps(text: String, historyId: Long?, onOpen: (Extra) -> Unit) {
-    val suggestion = remember(text) { Suggestions.of(text) }
-    if (suggestion != null) SuggestionCard(suggestion, historyId, onOpen)
+internal fun NextSteps(
+    text: String,
+    historyId: Long?,
+    /** This document is not kept, so there is no offer to keep it somewhere. */
+    private: Boolean = false,
+    onRedact: () -> Unit,
+    onOpen: (Extra) -> Unit,
+) {
+    val suggestion = remember(text, private) { Suggestions.of(text).takeIf { !private || it is Suggestion.Personal } }
+    if (suggestion != null) SuggestionCard(suggestion, historyId, onRedact, onOpen)
     SmartActionChips(
         text,
         hidden = when (suggestion) {
@@ -51,13 +59,15 @@ internal fun NextSteps(text: String, historyId: Long?, onOpen: (Extra) -> Unit) 
             // The day something was bought or runs out is not an appointment, and the shop's registration number no account.
             is Suggestion.Receipt -> setOf(SmartActionType.EVENT, SmartActionType.ACCOUNT)
             is Suggestion.CouponUntil -> setOf(SmartActionType.EVENT)
+            // An ID number split in two looks like one.
+            is Suggestion.Personal -> setOf(SmartActionType.ACCOUNT)
             null -> emptySet()
         },
     )
 }
 
 @Composable
-private fun SuggestionCard(suggestion: Suggestion, historyId: Long?, onOpen: (Extra) -> Unit) {
+private fun SuggestionCard(suggestion: Suggestion, historyId: Long?, onRedact: () -> Unit, onOpen: (Extra) -> Unit) {
     val context = LocalContext.current
     when (suggestion) {
         is Suggestion.Receipt -> {
@@ -75,6 +85,12 @@ private fun SuggestionCard(suggestion: Suggestion, historyId: Long?, onOpen: (Ex
             "끝나기 전에 알림 받기",
             listOfNotNull(suggestion.guess.until?.let { "${it.label()}까지" }, suggestion.guess.name.ifBlank { null }).joinToString(" · "),
         ) { onOpen(Extra.COUPON) }
+        is Suggestion.Personal -> BigAction(
+            Icons.Outlined.VisibilityOff,
+            "개인정보 가리기",
+            if (suggestion.idCard) "신분증이면 보내기 전에 가려 두세요" else "주민번호처럼 보이는 번호가 있어요",
+            onRedact,
+        )
         is Suggestion.Card -> BigAction(
             Icons.Outlined.PersonAdd,
             "연락처에 저장",

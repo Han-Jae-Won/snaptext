@@ -32,7 +32,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.ripple
@@ -40,7 +39,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -52,6 +51,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -71,10 +71,10 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.QrCode2
-import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Tag
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -102,9 +102,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -138,6 +140,7 @@ import com.snaptext.ShutterKey
 import com.snaptext.ocr.FindResult
 import com.snaptext.ocr.LiveCode
 import com.snaptext.ocr.LiveScanResult
+import com.snaptext.Settings
 import com.snaptext.ShareHelper
 import com.snaptext.SmartActions
 import com.snaptext.connectWifi
@@ -201,6 +204,7 @@ private fun CameraContent(
     val pending by vm.pending.collectAsStateWithLifecycle()
     val batchMode by vm.batchMode.collectAsStateWithLifecycle()
     val batchPages by vm.batchPages.collectAsStateWithLifecycle()
+    val removedPages by vm.removedPages.collectAsStateWithLifecycle()
     val handwritingModel by vm.handwritingModel.collectAsStateWithLifecycle()
     val pcGuide by vm.pcGuide.collectAsStateWithLifecycle()
     val backupWork by vm.backupWork.collectAsStateWithLifecycle()
@@ -216,11 +220,10 @@ private fun CameraContent(
     /** The settings were opened to choose the app to send to. */
     var pickTarget by remember { mutableStateOf(false) }
     var showPages by remember { mutableStateOf(false) }
-    var clearPages by remember { mutableStateOf(false) }
     var finding by remember { mutableStateOf(false) }
     var findWords by remember { mutableStateOf(emptyList<String>()) }
     var findResult by remember { mutableStateOf<FindResult?>(null) }
-    // "모음" opened from the widget or a reminder, over whatever is on screen.
+    // A shelf of "도구" opened from the widget or a reminder, over whatever is on screen.
     var shelf by remember { mutableStateOf<Shelf?>(null) }
     var cameraController by remember { mutableStateOf<LifecycleCameraController?>(null) }
 
@@ -277,10 +280,16 @@ private fun CameraContent(
     val mainExecutor = remember(context) { ContextCompat.getMainExecutor(context) }
     val captureExecutor = remember { Dispatchers.Default.asExecutor() }
     val busy = state is OcrUiState.Processing
-    val cameraFree = hasPermission && state is OcrUiState.Idle && !showHistory && !showSettings && !showPages && shelf == null && settings.onboarded
+    val cameraFree = hasPermission && state is OcrUiState.Idle && !showHistory && !showSettings && !showPages && shelf == null
     val findActive = cameraFree && finding
     val cameraVisible = cameraFree && !finding
     val liveScanActive = cameraVisible && (settings.livePreview || settings.autoCapture) && (batchMode || settings.outputNow != OutputMode.PHOTO_SHARE)
+
+    // The first photo says enough: the hint on the camera does not come back after it.
+    val started = pending > 0 || state !is OcrUiState.Idle
+    LaunchedEffect(started) {
+        if (started && !settings.onboarded) vm.updateSettings { it.copy(onboarded = true) }
+    }
 
     LaunchedEffect(liveScanActive) {
         if (!liveScanActive) liveScan = null
@@ -293,44 +302,40 @@ private fun CameraContent(
     val overSurface = state is OcrUiState.Done || state is OcrUiState.BatchDone || showHistory || showSettings || showPages || shelf != null
     SystemBarIcons(darkIcons = surfaceIsLight && overSurface)
 
-    val currentMode = if (batchMode) CaptureMode.BATCH else when (settings.outputNow) {
-        OutputMode.RESULT -> CaptureMode.RESULT
-        OutputMode.AUTO_COPY -> CaptureMode.COPY
-        OutputMode.APP -> CaptureMode.APP
-        OutputMode.PHOTO_SHARE -> CaptureMode.PHOTO
-    }
-    fun selectMode(mode: CaptureMode) {
-        if (mode == currentMode) return
+    val output = settings.outputNow
+    /** "글자 없이 사진만 공유" reads nothing, unless several photos are being joined. */
+    val readsText = batchMode || output != OutputMode.PHOTO_SHARE
+    fun chooseOutput(mode: OutputMode) {
         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-        if (mode == CaptureMode.BATCH) {
-            if (!batchMode) vm.toggleBatchMode()
+        if (settings.privateMode && mode != OutputMode.RESULT) {
+            // The one chosen before comes back when it is switched off.
+            Toast.makeText(context, "기록 안 남기기를 켠 동안에는 글자를 먼저 보여 줘요.", Toast.LENGTH_SHORT).show()
             return
         }
-        if (settings.privateMode) {
-            // The mode chosen before comes back when it is switched off.
-            if (mode == CaptureMode.RESULT) vm.toggleBatchMode()
-            else Toast.makeText(context, "민감 문서를 켠 동안에는 결과를 먼저 보여 줘요.", Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (mode == CaptureMode.APP && settings.targetPackage.isNullOrEmpty()) {
+        if (mode == OutputMode.APP && settings.targetPackage.isNullOrEmpty()) {
             Toast.makeText(context, "보낼 앱을 먼저 골라 주세요.", Toast.LENGTH_SHORT).show()
             pickTarget = true
             showSettings = true
             return
         }
+        // Photos that are being joined always end on a result.
         if (batchMode) vm.toggleBatchMode()
-        val output = when (mode) {
-            CaptureMode.COPY -> OutputMode.AUTO_COPY
-            CaptureMode.APP -> OutputMode.APP
-            CaptureMode.PHOTO -> OutputMode.PHOTO_SHARE
-            else -> OutputMode.RESULT
-        }
-        vm.updateSettings { it.copy(output = output) }
+        if (mode != output) vm.updateSettings { it.copy(output = mode) }
     }
 
     fun setPrivate(on: Boolean) {
         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
         vm.updateSettings { it.copy(privateMode = on) }
+    }
+
+    fun toggleBatch() {
+        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        vm.toggleBatchMode()
+    }
+
+    fun setTagsOnly(on: Boolean) {
+        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        vm.updateSettings { it.copy(tagsOnly = on) }
     }
 
     fun setReadMode(mode: ReadMode) {
@@ -390,11 +395,11 @@ private fun CameraContent(
             shownCode = null
         }
     }
-    // "PC로" with no PC page open yet, or "다른 PC 연결": the address and code stay up until closed.
+    // "컴퓨터로 보내기" with no PC page open yet, or "다른 PC 연결": the address and code stay up until closed.
     if (pcGuide) {
         AlertDialog(
             onDismissRequest = vm::dismissPcGuide,
-            title = { Text("PC에서 이 주소를 열어 주세요") },
+            title = { Text("컴퓨터에서 이 주소를 열어 주세요") },
             text = { PcLinkInfo() },
             confirmButton = { QuietButton(onClick = vm::dismissPcGuide) { Text("닫기") } },
         )
@@ -553,41 +558,20 @@ private fun CameraContent(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                // "사진 공유" reads no text, so the tag switch has nothing to do there.
-                if (hasPermission && currentMode != CaptureMode.PHOTO) {
-                    val on = settings.tagsOnly
-                    Text(
-                        "# 태그만",
-                        color = if (on) Color.Black else OnCamera.ink,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
-                        maxLines = 1,
-                        modifier = Modifier.clip(AppShape)
-                            .background(if (on) Color.White else Color.Transparent)
-                            .border(1.dp, if (on) Color.White else OnCamera.inkSoft, AppShape)
-                            .toggleable(value = on, role = Role.Switch) { checked ->
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                vm.updateSettings { it.copy(tagsOnly = checked) }
-                            }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                    )
-                }
                 if (hasPermission) {
-                    CameraTools(
-                        readMode = settings.readMode.takeIf { currentMode != CaptureMode.PHOTO },
-                        onReadMode = ::setReadMode,
-                        private = settings.privateMode,
-                        onPrivate = ::setPrivate,
-                        onFind = { finding = true },
-                        onExposure = if (exposureRange != null) ({ showExposure = true }) else null,
-                    )
+                    LightButton(lightMode, onChange = { lightMode = it })
                 }
-                IconButton(onClick = { showHistory = true }) {
-                    Icon(Icons.Outlined.History, contentDescription = "최근 기록", tint = OnCamera.ink)
-                }
-                IconButton(onClick = { showSettings = true }) {
-                    Icon(Icons.Outlined.Settings, contentDescription = "설정", tint = OnCamera.ink)
-                }
+                CameraMenu(
+                    settings = settings,
+                    output = if (batchMode) null else output,
+                    readsText = readsText,
+                    onFind = if (hasPermission) ({ finding = true }) else null,
+                    onTagsOnly = ::setTagsOnly,
+                    onReadMode = ::setReadMode,
+                    onExposure = if (hasPermission && exposureRange != null) ({ showExposure = true }) else null,
+                    onOutput = ::chooseOutput,
+                    onSettings = { showSettings = true },
+                )
             }
 
             // Compact exposure compensation slider
@@ -667,43 +651,57 @@ private fun CameraContent(
             )
         }
 
-        // Multi-page batch bar above shutter
-        if (batchPages.isNotEmpty() && !findActive) {
-            Row(
-                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 220.dp)
-                    .background(OnCamera.shade, AppShape)
-                    .padding(start = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                QuietButton(onClick = { showPages = true }, color = OnCamera.ink) { Text("${batchPages.size}장 보기") }
-                QuietButton(onClick = vm::finishBatch, color = OnCamera.ink) { Text("합쳐서 보기", fontWeight = FontWeight.Bold) }
-                IconButton(onClick = { clearPages = true }) {
-                    Icon(Icons.Outlined.Close, contentDescription = "모은 사진 비우기", tint = Color.White)
-                }
-            }
-        }
-
         // A short dip to black says the shot was taken
         if (flash.value > 0f) {
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = flash.value)))
         }
 
-        // Capture modes, swipe or tap to change (like a camera app's mode strip)
+        // Three switches over the shutter, all off at first
         if (hasPermission && !findActive) {
-            ModeTabs(
-                current = currentMode,
-                appLabel = settings.targetLabel,
-                onSelect = { selectMode(it) },
-                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 124.dp),
-            )
-            // Only what differs from the usual is worth a place here. "사진 공유" reads no text.
-            Row(
-                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 176.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Column(
+                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 124.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (settings.privateMode) CameraPill("민감 문서 · 기록 안 남김", "민감 문서 끄기", onClear = { setPrivate(false) })
-                if (currentMode != CaptureMode.PHOTO && settings.readMode != ReadMode.AUTO) {
-                    CameraPill("${settings.readMode.label}로 읽기", "알아서 읽기로 바꾸기", onClear = { setReadMode(ReadMode.AUTO) })
+                // Photos of "여러 장" so far, or the way back for those just taken out.
+                removedPages?.takeIf { !showPages }?.let {
+                    UndoNotice("모은 사진 ${it.count}장을 뺐어요", onUndo = vm::undoRemovePages, modifier = Modifier.padding(horizontal = Space.edge))
+                }
+                if (batchPages.isNotEmpty()) {
+                    Row(Modifier.background(OnCamera.shade, AppShape).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        QuietButton(onClick = { showPages = true }, color = OnCamera.ink) { Text("모은 ${batchPages.size}장") }
+                        QuietButton(onClick = vm::finishBatch, color = OnCamera.ink) { Text("한 번에 보기", fontWeight = FontWeight.Bold) }
+                        IconButton(onClick = vm::clearBatch) {
+                            Icon(Icons.Outlined.Close, contentDescription = "모은 사진 비우기", tint = Color.White)
+                        }
+                    }
+                }
+                if (!settings.onboarded) {
+                    Text(
+                        "문서를 찍으면 글자로 바꿔 드려요",
+                        color = OnCamera.ink,
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.background(OnCamera.shade, AppShape).padding(horizontal = 16.dp, vertical = 12.dp),
+                    )
+                }
+                // What was chosen under "더 하기" and changes what a photo does.
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!batchMode) when (output) {
+                        OutputMode.RESULT -> Unit
+                        OutputMode.AUTO_COPY -> CameraPill("찍으면 바로 복사", "바로 복사 끄기", onClear = { chooseOutput(OutputMode.RESULT) })
+                        OutputMode.APP -> CameraPill("찍으면 ${settings.targetLabel ?: "고른 앱"}에 보내기", "바로 보내기 끄기", onClear = { chooseOutput(OutputMode.RESULT) })
+                        OutputMode.PHOTO_SHARE -> CameraPill("글자 없이 사진만 공유", "사진만 공유 끄기", onClear = { chooseOutput(OutputMode.RESULT) })
+                    }
+                    if (readsText && settings.tagsOnly) CameraPill("# 태그만", "태그만 뽑기 끄기", onClear = { setTagsOnly(false) })
+                    if (readsText && settings.readMode == ReadMode.PRINT) CameraPill("인쇄 글자만", "알아서 읽기로 바꾸기", onClear = { setReadMode(ReadMode.AUTO) })
+                }
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (readsText) {
+                        val handwriting = settings.readMode == ReadMode.HANDWRITING
+                        CameraSwitch("손글씨", handwriting) { setReadMode(if (it) ReadMode.HANDWRITING else ReadMode.AUTO) }
+                    }
+                    CameraSwitch(if (settings.privateMode) "기록 안 남김" else "기록 안 남기기", settings.privateMode, ::setPrivate)
+                    CameraSwitch("여러 장", batchMode) { toggleBatch() }
                 }
             }
         }
@@ -728,15 +726,16 @@ private fun CameraContent(
                     ) { shoot.value() },
             )
         }
-        // Gallery (left) and flash (right) beside the shutter
+        // Photos on the phone (left) and the records (right) beside the shutter
         if (!findActive) Row(
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding()
-                .padding(start = 32.dp, end = 32.dp, bottom = 44.dp),
+                .padding(start = 28.dp, end = 28.dp, bottom = 34.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Box {
                 SideButton(
                     icon = Icons.Outlined.PhotoLibrary,
+                    label = "불러오기",
                     description = "사진이나 PDF 불러오기",
                     onClick = { showSources = true },
                 )
@@ -759,27 +758,7 @@ private fun CameraContent(
                     )
                 }
             }
-            if (hasPermission) {
-                SideButton(
-                    icon = when (lightMode) {
-                        LightMode.OFF -> Icons.Outlined.FlashOff
-                        LightMode.FLASH -> Icons.Outlined.FlashOn
-                        LightMode.TORCH -> Icons.Outlined.FlashlightOn
-                    },
-                    description = when (lightMode) {
-                        LightMode.OFF -> "플래시 꺼짐"
-                        LightMode.FLASH -> "플래시 켜짐"
-                        LightMode.TORCH -> "손전등 켜짐"
-                    },
-                    onClick = {
-                        lightMode = when (lightMode) {
-                            LightMode.OFF -> LightMode.FLASH
-                            LightMode.FLASH -> LightMode.TORCH
-                            LightMode.TORCH -> LightMode.OFF
-                        }
-                    },
-                )
-            }
+            SideButton(icon = Icons.Outlined.History, label = "기록", description = "최근 기록", onClick = { showHistory = true })
         }
 
         when (val s = state) {
@@ -893,23 +872,16 @@ private fun CameraContent(
             )
         }
         if (showPages) {
-            // The last page was taken out.
+            // The last page was taken out: the camera offers to put it back.
             LaunchedEffect(batchPages.isEmpty()) { if (batchPages.isEmpty()) showPages = false }
             BatchPagesScreen(
                 pages = batchPages,
                 onMove = vm::moveBatchPage,
                 onRemove = vm::removeBatchPage,
+                removed = removedPages?.count ?: 0,
+                onUndoRemove = vm::undoRemovePages,
                 onFinish = { showPages = false; vm.finishBatch() },
                 onClose = { showPages = false },
-            )
-        }
-        if (clearPages) {
-            AlertDialog(
-                onDismissRequest = { clearPages = false },
-                title = { Text("모은 ${batchPages.size}장을 비울까요?") },
-                text = { Text(if (batchPages.any { it.historyId == null }) "민감 문서로 찍은 장은 사라져요." else "찍은 사진과 글은 최근 기록에 남아요.") },
-                confirmButton = { QuietButton(onClick = { clearPages = false; vm.clearBatch() }) { Text("비우기") } },
-                dismissButton = { QuietButton(onClick = { clearPages = false }) { Text("취소") } },
             )
         }
         shelf?.let { CollectionScreen(start = it, onClose = { shelf = null }) }
@@ -924,7 +896,6 @@ private fun CameraContent(
                 modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 72.dp),
             )
         }
-        if (!settings.onboarded) Onboarding(onDone = { vm.updateSettings { it.copy(onboarded = true) } })
     }
 }
 
@@ -1148,29 +1119,6 @@ private fun CameraPreviewLayer(
 private const val LIVE_SCAN_INTERVAL_AUTO_MS = 450L
 private const val LIVE_SCAN_INTERVAL_PREVIEW_MS = 750L
 
-@Composable
-private fun Onboarding(onDone: () -> Unit) {
-    Box(Modifier.fillMaxSize().background(Color(0xE6000000)).clickable(onClick = onDone)) {
-        Column(Modifier.align(Alignment.Center).padding(32.dp).verticalScroll(rememberScrollState())) {
-            Text("스냅텍스트", color = Color.White, style = MaterialTheme.typography.titleLarge)
-            Spacer(Modifier.height(20.dp))
-            listOf(
-                "찍으면 바로 글자를 읽어요. 인터넷 없이 폰 안에서만 처리해요.",
-                "화면을 탭하면 초점, 두 손가락으로 확대, 볼륨키로도 찍을 수 있어요.",
-                "촬영 버튼 오른쪽은 플래시(꺼짐 → 플래시 → 손전등), 왼쪽은 사진·PDF 불러오기예요.",
-                "촬영 버튼 위 모드를 넘기면 결과 보기 · 바로 복사 · 앱으로 · 사진 공유 · 연속(여러 장 합치기)을 고를 수 있어요.",
-                "오른쪽 위 시계는 고정·검색·재인식이 되는 최근 기록이에요. 그 왼쪽 버튼에는 글자 찾기, 밝기, 손글씨로 읽기가 있어요.",
-                "다른 앱에서 이미지나 PDF를 공유 → 스냅텍스트로 보내도 바로 읽어줘요.",
-                "모르는 게 있으면 오른쪽 위 설정 → 도움말을 보세요.",
-            ).forEach {
-                Text(it, color = OnCamera.ink, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 8.dp))
-            }
-            Spacer(Modifier.height(24.dp))
-            PrimaryButton(onClick = onDone, modifier = Modifier.fillMaxWidth()) { Text("시작하기") }
-        }
-    }
-}
-
 private const val AUTO_STABLE_SCANS = 2 // consecutive still frames after the first (~1 s at the live-scan pace)
 
 /** Rough fingerprint of what the live scan sees: how many lines and where their centre is (0..1). */
@@ -1189,115 +1137,110 @@ private fun LiveScanResult.signature(): ScanSig? {
     return ScanSig(boxes.size, sx / n / imageWidth, sy / n / imageHeight)
 }
 
-private enum class CaptureMode(val label: String) {
-    RESULT("결과 보기"),
-    COPY("바로 복사"),
-    APP("앱으로"),
-    PHOTO("사진 공유"),
-    BATCH("연속"),
-}
-
+/** What is needed now and then. Anything chosen here that changes what a photo does is shown over the shutter. */
 @Composable
-private fun ModeTabs(
-    current: CaptureMode,
-    appLabel: String?,
-    onSelect: (CaptureMode) -> Unit,
-    modifier: Modifier = Modifier,
+private fun CameraMenu(
+    settings: Settings,
+    /** What a photo does now; null while several are being joined. */
+    output: OutputMode?,
+    readsText: Boolean,
+    onFind: (() -> Unit)?,
+    onTagsOnly: (Boolean) -> Unit,
+    onReadMode: (ReadMode) -> Unit,
+    onExposure: (() -> Unit)?,
+    onOutput: (OutputMode) -> Unit,
+    onSettings: () -> Unit,
 ) {
-    val modes = CaptureMode.entries
-    val latestCurrent by rememberUpdatedState(current)
-    Row(
-        modifier
-            .clip(AppShape)
-            .background(OnCamera.shade)
-            .pointerInput(Unit) {
-                var drag = 0f
-                detectHorizontalDragGestures(
-                    onDragStart = { drag = 0f },
-                    onDragEnd = {
-                        val i = modes.indexOf(latestCurrent)
-                        val threshold = 40.dp.toPx()
-                        if (drag < -threshold && i < modes.lastIndex) onSelect(modes[i + 1])
-                        if (drag > threshold && i > 0) onSelect(modes[i - 1])
-                    },
-                ) { change, dx ->
-                    change.consume()
-                    drag += dx
+    var open by remember { mutableStateOf(false) }
+    @Composable
+    fun Item(label: String, icon: ImageVector?, detail: String? = null, chosen: Boolean? = null, onClick: () -> Unit) {
+        DropdownMenuItem(
+            text = {
+                Column {
+                    Text(label)
+                    if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+            },
+            leadingIcon = {
+                val shown = if (chosen == true) Icons.Outlined.Check else icon
+                if (shown != null) Icon(shown, contentDescription = null)
+            },
+            modifier = if (chosen == null) Modifier else Modifier.semantics { selected = chosen },
+            onClick = { open = false; onClick() },
+        )
+    }
+    Box {
+        QuietButton(onClick = { open = true }, color = OnCamera.ink) { Text("더 하기", maxLines = 1) }
+        QuietMenu(expanded = open, onDismissRequest = { open = false }) {
+            if (onFind != null) Item("글자 찾기", Icons.Outlined.Search, "비추는 곳에서 낱말을 찾아요", onClick = onFind)
+            if (onExposure != null) Item("밝기 조절", Icons.Outlined.Brightness6, onClick = onExposure)
+            if (readsText) {
+                Item("# 태그만 뽑기", Icons.Outlined.Tag, chosen = settings.tagsOnly) { onTagsOnly(!settings.tagsOnly) }
+                val print = settings.readMode == ReadMode.PRINT
+                Item("인쇄 글자만 읽기", Icons.Outlined.Print, chosen = print) { onReadMode(if (print) ReadMode.AUTO else ReadMode.PRINT) }
             }
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        modes.forEach { mode ->
-            val selected = mode == current
-            val label = if (mode == CaptureMode.APP && !appLabel.isNullOrBlank()) appLabel.take(6) else mode.label
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Text(
-                label,
-                color = if (selected) Color.Black else OnCamera.ink,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                maxLines = 1,
-                modifier = Modifier
-                    .clip(AppShape)
-                    .background(if (selected) Color.White else Color.Transparent)
-                    .clickable { onSelect(mode) }
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                "찍은 뒤에",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 4.dp).semantics { heading() },
             )
+            OutputMode.entries.forEach { mode ->
+                Item(mode.label, null, if (mode == OutputMode.APP) settings.targetLabel else null, chosen = mode == output) { onOutput(mode) }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Item("설정과 도움말", Icons.Outlined.Settings, onClick = onSettings)
         }
     }
 }
 
-/** What is needed now and then: looking for words, the brightness, and what kind of writing to read. */
+/** Off, flash, and a light that stays on, one after the other. */
 @Composable
-private fun CameraTools(
-    readMode: ReadMode?,
-    onReadMode: (ReadMode) -> Unit,
-    private: Boolean,
-    onPrivate: (Boolean) -> Unit,
-    onFind: () -> Unit,
-    onExposure: (() -> Unit)?,
-) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { open = true }) { Icon(Icons.Outlined.Tune, contentDescription = "카메라 도구", tint = OnCamera.ink) }
-        QuietMenu(expanded = open, onDismissRequest = { open = false }) {
-            DropdownMenuItem(
-                text = { Text("글자 찾기") },
-                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                onClick = { open = false; onFind() },
-            )
-            if (onExposure != null) {
-                DropdownMenuItem(
-                    text = { Text("밝기 조절") },
-                    leadingIcon = { Icon(Icons.Outlined.Brightness6, contentDescription = null) },
-                    onClick = { open = false; onExposure() },
-                )
-            }
-            DropdownMenuItem(
-                text = {
-                    Column {
-                        Text("민감 문서")
-                        Text("기록에 남기지 않아요", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+private fun LightButton(mode: LightMode, onChange: (LightMode) -> Unit) {
+    IconButton(
+        onClick = {
+            onChange(
+                when (mode) {
+                    LightMode.OFF -> LightMode.FLASH
+                    LightMode.FLASH -> LightMode.TORCH
+                    LightMode.TORCH -> LightMode.OFF
                 },
-                leadingIcon = { Icon(if (private) Icons.Outlined.Check else Icons.Outlined.Lock, contentDescription = null) },
-                modifier = Modifier.semantics { selected = private },
-                onClick = { open = false; onPrivate(!private) },
             )
-            if (readMode != null) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                ReadMode.entries.forEach { mode ->
-                    val chosen = mode == readMode
-                    DropdownMenuItem(
-                        text = { Text(if (mode == ReadMode.AUTO) "알아서 읽기" else "${mode.label}로 읽기") },
-                        leadingIcon = { if (chosen) Icon(Icons.Outlined.Check, contentDescription = null) },
-                        modifier = Modifier.semantics { selected = chosen },
-                        onClick = { open = false; onReadMode(mode) },
-                    )
-                }
-            }
+        },
+    ) {
+        Icon(
+            when (mode) {
+                LightMode.OFF -> Icons.Outlined.FlashOff
+                LightMode.FLASH -> Icons.Outlined.FlashOn
+                LightMode.TORCH -> Icons.Outlined.FlashlightOn
+            },
+            contentDescription = when (mode) {
+                LightMode.OFF -> "플래시 꺼짐"
+                LightMode.FLASH -> "플래시 켜짐"
+                LightMode.TORCH -> "손전등 켜짐"
+            },
+            tint = OnCamera.ink,
+        )
+    }
+}
+
+/** A switch over the shutter. On is white with a tick, so it does not hang on the colour alone. */
+@Composable
+private fun CameraSwitch(label: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    val ink = if (on) Color.Black else OnCamera.ink
+    Row(
+        Modifier.clip(AppShape).background(if (on) Color.White else OnCamera.shade)
+            .border(1.dp, if (on) Color.White else OnCamera.inkSoft, AppShape)
+            .toggleable(value = on, role = Role.Switch, onValueChange = onChange)
+            .heightIn(min = 48.dp).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (on) {
+            Icon(Icons.Outlined.Check, contentDescription = null, tint = ink, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
         }
+        Text(label, color = ink, style = MaterialTheme.typography.bodyMedium, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, maxLines = 1)
     }
 }
 
@@ -1316,11 +1259,20 @@ private fun CameraPill(text: String, clearLabel: String, onClear: () -> Unit) {
     }
 }
 
-/** A small button beside the shutter. */
+/** A button beside the shutter, with its name under it. */
 @Composable
-private fun SideButton(icon: ImageVector, description: String, onClick: () -> Unit) {
-    IconButton(onClick = onClick, modifier = Modifier.background(OnCamera.shade, AppShape)) {
-        Icon(icon, contentDescription = description, tint = OnCamera.ink)
+private fun SideButton(icon: ImageVector, label: String, description: String, onClick: () -> Unit) {
+    Column(
+        Modifier.clip(AppShape).background(OnCamera.shade)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics(mergeDescendants = true) { contentDescription = description }
+            .size(width = 76.dp, height = 72.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Icon(icon, contentDescription = null, tint = OnCamera.ink)
+        Spacer(Modifier.height(4.dp))
+        Text(label, color = OnCamera.ink, style = MaterialTheme.typography.bodyMedium, maxLines = 1, modifier = Modifier.clearAndSetSemantics {})
     }
 }
 

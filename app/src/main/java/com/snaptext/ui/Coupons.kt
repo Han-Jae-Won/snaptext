@@ -147,7 +147,7 @@ internal fun CouponDialog(text: String, photo: Bitmap?, start: Coupon?, onDelete
                 return@launch
             }
             Reminders.schedule(context)
-            toast(context, "쿠폰을 모음에 넣었어요 · ${Coupons.status(coupon, today)}")
+            toast(context, "쿠폰을 도구에 넣었어요 · ${Coupons.status(coupon, today)}")
             if (SettingsRepository.get(context).settings.value.couponReminder) ask()
             onDismiss()
         }
@@ -200,7 +200,7 @@ internal fun CouponList(coupons: List<Coupon>, onOpen: (Coupon) -> Unit) {
     val settings by repo.settings.collectAsStateWithLifecycle()
     val today = LocalDate.now()
     LazyColumn(
-        contentPadding = PaddingValues(horizontal = Space.edge, vertical = Space.item),
+        contentPadding = PaddingValues(start = Space.edge, end = Space.edge, top = Space.item, bottom = 88.dp),
         verticalArrangement = Arrangement.spacedBy(Space.item),
     ) {
         item(key = "offer") {
@@ -224,12 +224,11 @@ internal fun CouponList(coupons: List<Coupon>, onOpen: (Coupon) -> Unit) {
 
 /** The coupon to show at the counter: its photo, large and bright. */
 @Composable
-internal fun CouponScreen(coupon: Coupon, store: CollectionStore, onClose: () -> Unit) {
+internal fun CouponScreen(coupon: Coupon, store: CollectionStore, onDelete: () -> Unit, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var editing by remember { mutableStateOf(false) }
-    var deleting by remember { mutableStateOf(false) }
     val photo by produceState<Bitmap?>(null, coupon.id) {
         value = withContext(Dispatchers.IO) { HistoryStore.thumbnail(store.couponPhoto(coupon.id), maxSide = 1600) }
     }
@@ -266,8 +265,5 @@ internal fun CouponScreen(coupon: Coupon, store: CollectionStore, onClose: () ->
         if (coupon.used) SecondaryButton(onClick = change, modifier = wide) { ButtonLabel("아직 안 썼어요") }
         else PrimaryButton(onClick = change, modifier = wide) { ButtonLabel("썼어요") }
     }
-    if (editing) CouponDialog("", null, coupon, onDelete = { editing = false; deleting = true }, onDismiss = { editing = false })
-    if (deleting) {
-        ConfirmDelete(coupon.name.ifEmpty { "쿠폰" }, onDismiss = { deleting = false }) { store.removeCoupon(coupon.id) }
-    }
+    if (editing) CouponDialog("", null, coupon, onDelete = { editing = false; onDelete() }, onDismiss = { editing = false })
 }

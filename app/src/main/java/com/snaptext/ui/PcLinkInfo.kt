@@ -52,10 +52,10 @@ fun PcLinkInfo(modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth()) {
         val list = addresses ?: return@Column
         if (list.isEmpty()) {
-            Text("폰과 PC를 같은 Wi-Fi에 연결하면 주소가 나타나요.", style = MaterialTheme.typography.bodyMedium)
+            Text("폰과 컴퓨터를 같은 Wi-Fi에 연결하면 주소가 나타나요.", style = MaterialTheme.typography.bodyMedium)
             return@Column
         }
-        Text("PC 브라우저 주소창에 입력하세요", style = small, color = muted)
+        Text("컴퓨터 브라우저 주소창에 입력하세요", style = small, color = muted)
         list.forEach { a ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -77,22 +77,22 @@ fun PcLinkInfo(modifier: Modifier = Modifier) {
             }) { Text("새 코드") }
         }
         Text(
-            if (pcs > 0) "PC ${pcs}대가 연결되어 있어요 · 다른 PC도 같은 주소와 코드로 연결돼요"
-            else "아직 연결된 PC가 없어요 · 폰과 PC가 같은 Wi-Fi여야 해요",
+            if (pcs > 0) "컴퓨터 ${pcs}대가 연결되어 있어요 · 다른 컴퓨터도 같은 주소와 코드로 연결돼요"
+            else "아직 연결된 컴퓨터가 없어요 · 폰과 컴퓨터가 같은 Wi-Fi여야 해요",
             style = small,
             color = if (pcs > 0) MaterialTheme.colorScheme.onSurface else muted,
         )
     }
 }
 
-/** Shown for a moment after "PC로" when a PC page is already open; the way to connect one more PC. */
+/** Shown for a moment after "컴퓨터로 보내기" when a PC page is already open; the way to connect one more PC. */
 @Composable
 fun PcSentNotice(pcs: Int, onAddPc: () -> Unit, modifier: Modifier = Modifier) {
     Row(
         modifier.background(OnCamera.shade, AppShape).padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("PC ${pcs}대로 보냈어요", color = OnCamera.ink, style = MaterialTheme.typography.bodyMedium)
-        QuietButton(onClick = onAddPc, color = OnCamera.ink) { Text("다른 PC 연결", fontWeight = FontWeight.Bold) }
+        Text("컴퓨터 ${pcs}대로 보냈어요", color = OnCamera.ink, style = MaterialTheme.typography.bodyMedium)
+        QuietButton(onClick = onAddPc, color = OnCamera.ink) { Text("다른 컴퓨터 연결", fontWeight = FontWeight.Bold) }
     }
 }

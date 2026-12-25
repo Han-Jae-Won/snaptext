@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -25,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -37,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import com.snaptext.HistoryItem
 import com.snaptext.TextDiff
 import com.snaptext.ui.theme.AppCard
+import com.snaptext.ui.theme.AppShape
 import com.snaptext.ui.theme.ChoiceChip
 import com.snaptext.ui.theme.Progress
 import com.snaptext.ui.theme.ReadingText
@@ -167,20 +170,20 @@ private fun marked(parts: List<TextDiff.Part>): AnnotatedString {
     }
 }
 
-/** Picks the record that holds the other version; [current] is left out. */
+/** Picks a record, those without text only when that is no matter. Says [nothing] when there is none. */
 @Composable
-fun CompareWithScreen(items: List<HistoryItem>, current: Long?, onPick: (HistoryItem) -> Unit, onClose: () -> Unit) {
+fun PickRecordScreen(title: String, nothing: String, items: List<HistoryItem>, needsText: Boolean = true, onPick: (HistoryItem) -> Unit, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     val texts by produceState<Map<Long, String>?>(null, items) {
         value = withContext(Dispatchers.IO) { items.associate { it.id to it.text } }
     }
-    val shown = texts?.let { all -> items.filter { it.id != current && !all[it.id].isNullOrBlank() } }
+    val shown = texts?.let { all -> items.filter { !needsText || !all[it.id].isNullOrBlank() } }
     ScreenSurface {
-        ScreenTitle("어느 기록과 비교할까요?", onBack = onClose)
+        ScreenTitle(title, onBack = onClose)
         when {
             shown == null -> Unit
             shown.isEmpty() -> Text(
-                "비교할 기록이 없어요. 다른 버전을 먼저 찍어 주세요.",
+                nothing,
                 style = MaterialTheme.typography.bodyLarge,
                 modifier = Modifier.padding(horizontal = Space.edge, vertical = Space.item),
             )
@@ -190,9 +193,12 @@ fun CompareWithScreen(items: List<HistoryItem>, current: Long?, onPick: (History
             ) {
                 items(shown, key = { it.id }) { item ->
                     AppCard(Modifier.clickable { onPick(item) }) {
-                        Column(Modifier.padding(16.dp)) {
-                            Text(formatDate(item.id) + kindLabel(item), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(texts?.get(item.id).orEmpty(), style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Thumb(item, Modifier.size(64.dp).clip(AppShape))
+                            Column(Modifier.padding(start = 12.dp)) {
+                                Text(formatDate(item.id) + kindLabel(item), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(texts?.get(item.id).orEmpty().ifBlank { "읽은 글자 없음" }, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
                         }
                     }
                 }
@@ -207,7 +213,13 @@ fun CompareTool(text: String, id: Long?, items: List<HistoryItem>, onClose: () -
     var other by remember { mutableStateOf<HistoryItem?>(null) }
     val picked = other
     if (picked == null) {
-        CompareWithScreen(items, id, onPick = { other = it }, onClose = onClose)
+        PickRecordScreen(
+            title = "어느 기록과 비교할까요?",
+            nothing = "비교할 기록이 없어요. 다른 버전을 먼저 찍어 주세요.",
+            items = remember(items, id) { items.filter { it.id != id } },
+            onPick = { other = it },
+            onClose = onClose,
+        )
         return
     }
     val theirs = recordVersion(picked) ?: return

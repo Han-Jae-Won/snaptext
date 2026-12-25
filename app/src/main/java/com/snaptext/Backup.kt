@@ -14,7 +14,7 @@ import java.util.zip.ZipException
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
-/** One zip file with the history (photos, texts, pins, chats) and everything in "모음". Settings are not in it. */
+/** One zip file with the history (photos, texts, pins, chats) and everything collected in "도구". Settings are not in it. */
 object Backup {
     /** The chosen file is something else, or only part of a backup. */
     class NotABackup : IOException()
