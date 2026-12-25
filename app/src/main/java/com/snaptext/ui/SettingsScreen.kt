@@ -66,6 +66,7 @@ import com.snaptext.ui.theme.Space
 import com.snaptext.ui.theme.fieldColors
 import com.snaptext.ui.theme.quietRadioColors
 import com.snaptext.ui.theme.quietSwitchColors
+import com.snaptext.BuildConfig
 import com.snaptext.CollectionStore
 import com.snaptext.CreateLocalDocument
 import com.snaptext.DailyTip
@@ -275,6 +276,12 @@ fun SettingsScreen(
 
             Section("읽기 속도", speedLine()) { SpeedInfo() }
             }
+            Text(
+                "버전 ${BuildConfig.VERSION_NAME} · " + if (BuildConfig.NUMBER == 0) "직접 만든 빌드" else "빌드 ${BuildConfig.NUMBER} · ${BuildConfig.TIME}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 16.dp),
+            )
             Spacer(Modifier.height(32.dp))
         }
     }
