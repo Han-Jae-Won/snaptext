@@ -48,6 +48,11 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Android 16 ignores the portrait lock on tablets and unfolded phones unless this is set.
+                 It stops working at target API 37: the screens must fit wide windows by then. -->
+            <property
+                android:name="android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY"
+                android:value="true" />
             <!-- "공유 → 스냅텍스트": read text from an image or a PDF shared by another app -->
             <intent-filter android:label="스냅텍스트로 글자 읽기">
                 <action android:name="android.intent.action.SEND" />

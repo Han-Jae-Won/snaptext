@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
@@ -106,12 +107,17 @@ fun SettingsScreen(
     var pickApp by remember { mutableStateOf(false) }
     var showHelp by remember { mutableStateOf(false) }
     var showWords by remember { mutableStateOf(false) }
+    var showPrivacy by remember { mutableStateOf(false) }
     if (showWords) {
         WordBookScreen(onClose = { showWords = false })
         return
     }
     if (showHelp) {
         HelpScreen(onClose = { showHelp = false })
+        return
+    }
+    if (showPrivacy) {
+        PrivacyScreen(onClose = { showPrivacy = false })
         return
     }
     BackHandler(onBack = onClose)
@@ -273,6 +279,15 @@ fun SettingsScreen(
             Section("더 하기", "자주 쓰는 기능이 위에 나와요") { MenuReset() }
 
             Section("읽기 속도", speedLine()) { SpeedInfo() }
+
+            Row(
+                Modifier.fillMaxWidth().clickable(role = Role.Button) { showPrivacy = true }
+                    .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("개인정보처리방침", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             }
             Spacer(Modifier.height(32.dp))
         }
