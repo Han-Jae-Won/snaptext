@@ -39,7 +39,7 @@ object LaunchAction {
     const val ACTION_QUICK_COPY = "com.snaptext.action.QUICK_COPY"
     const val ACTION_OPEN_GALLERY = "com.snaptext.action.OPEN_GALLERY"
     const val ACTION_FIND = "com.snaptext.action.FIND"
-    // From the widget and the reminders: a shelf of "모음".
+    // From the widget and the reminders: a shelf of "도구".
     const val ACTION_QUOTES = "com.snaptext.action.QUOTES"
     const val ACTION_QUIZ = "com.snaptext.action.QUIZ"
     const val ACTION_COUPONS = "com.snaptext.action.COUPONS"

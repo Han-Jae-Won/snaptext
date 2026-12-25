@@ -47,12 +47,15 @@ import com.snaptext.ui.theme.Space
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** The pages collected with 연속: look them over, take one out, or change their order before joining them. */
+/** The pages collected with 여러 장: look them over, take one out, or change their order before joining them. */
 @Composable
 fun BatchPagesScreen(
     pages: List<PdfSourcePage>,
     onMove: (PdfSourcePage, Int) -> Unit,
     onRemove: (PdfSourcePage) -> Unit,
+    /** How many pages were just taken out and can be put back. */
+    removed: Int,
+    onUndoRemove: () -> Unit,
     onFinish: () -> Unit,
     onClose: () -> Unit,
 ) {
@@ -60,7 +63,7 @@ fun BatchPagesScreen(
     ScreenSurface {
         ScreenTitle("모은 사진 ${pages.size}장", onBack = onClose)
         Text(
-            "이 순서대로 합쳐요. " + if (pages.any { it.historyId == null }) "민감 문서로 찍은 장은 빼면 사라져요." else "빼도 사진은 최근 기록에 남아요.",
+            "이 순서대로 합쳐요. " + if (pages.any { it.historyId == null }) "기록 안 남기기로 찍은 장은 빼면 사라져요." else "빼도 사진은 최근 기록에 남아요.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = Space.edge),
@@ -97,9 +100,12 @@ fun BatchPagesScreen(
                 }
             }
         }
+        if (removed > 0) {
+            UndoNotice("${removed}장을 뺐어요", onUndoRemove, Modifier.padding(start = Space.edge, end = Space.edge, bottom = 12.dp))
+        }
         PrimaryButton(
             onClick = onFinish,
             modifier = Modifier.fillMaxWidth().padding(start = Space.edge, end = Space.edge, bottom = 12.dp),
-        ) { ButtonLabel("합쳐서 보기") }
+        ) { ButtonLabel("한 번에 보기") }
     }
 }

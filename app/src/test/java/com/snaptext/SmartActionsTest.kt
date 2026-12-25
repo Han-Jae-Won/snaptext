@@ -125,4 +125,14 @@ class SmartActionsTest {
         assertEquals("Cafe_5G", wifi.extras["ssid"])
         assertEquals("coffee1234", wifi.extras["password"])
     }
+
+    @Test
+    fun midnightAndEarlyAfternoon() {
+        val today = java.time.LocalDate.of(2026, 12, 25)
+        fun at(text: String) = events(text, today).single().let { it.extras["date"] to it.extras["time"] }
+        assertEquals("2027-01-01" to "00:00", at("송년회 12월 31일 밤 12시"))
+        assertEquals("2026-12-31" to "23:00", at("송년회 12월 31일 밤 11시"))
+        assertEquals("2026-12-31" to "13:00", at("송년회 12월 31일 낮 1시"))
+        assertEquals("2026-12-31" to "12:00", at("송년회 12월 31일 낮 12시"))
+    }
 }

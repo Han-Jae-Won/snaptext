@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -97,10 +96,11 @@ fun WordBookScreen(onClose: () -> Unit) {
     val words by store.words.items.collectAsStateWithLifecycle()
     var wrong by remember { mutableStateOf("") }
     var right by remember { mutableStateOf("") }
+    val deletion = rememberDeletion()
     ScreenSurface(Modifier.imePadding()) {
         ScreenTitle("내 단어장", onBack = onClose)
         LazyColumn(
-            Modifier.fillMaxSize(),
+            Modifier.fillMaxWidth().weight(1f),
             contentPadding = PaddingValues(horizontal = Space.edge, vertical = Space.item),
             verticalArrangement = Arrangement.spacedBy(Space.item),
         ) {
@@ -141,12 +141,18 @@ fun WordBookScreen(onClose: () -> Unit) {
                 AppCard(Modifier.animateItem()) {
                     Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("${fix.wrong} → ${fix.right}", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                        IconButton(onClick = { scope.launch { if (!store.words.remove(fix.id)) toast(context, SAVE_FAILED) } }) {
+                        IconButton(onClick = {
+                            scope.launch {
+                                val restore = store.words.take(fix.id)
+                                if (restore == null) toast(context, SAVE_FAILED) else deletion.gone = Deletion.Gone("${fix.wrong} → ${fix.right}을(를) 뺐어요", restore)
+                            }
+                        }) {
                             Icon(Icons.Outlined.Close, contentDescription = "${fix.wrong} 빼기", modifier = Modifier.size(20.dp))
                         }
                     }
                 }
             }
         }
+        DeletionNotice(deletion, Modifier.padding(16.dp))
     }
 }

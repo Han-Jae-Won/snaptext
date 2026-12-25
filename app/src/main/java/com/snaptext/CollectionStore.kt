@@ -129,7 +129,19 @@ class CollectionStore private constructor(private val context: Context) {
         (written && coupons.put(coupon)).also { if (!it) file.delete() }
     }
 
-    suspend fun removeCoupon(id: Long): Boolean = coupons.remove(id).also { if (it) couponPhoto(id).delete() }
+    /** Like [Shelf.take], with the photo of the coupon. */
+    suspend fun takeCoupon(id: Long): (suspend () -> Boolean)? = withContext(NonCancellable + Dispatchers.IO) {
+        val file = couponPhoto(id)
+        val photo = runCatching { file.readBytes() }.getOrNull()
+        val back = coupons.take(id) ?: return@withContext null
+        file.delete()
+        suspend {
+            withContext(NonCancellable + Dispatchers.IO) {
+                val written = photo == null || runCatching { file.writeBytes(photo) }.onFailure { Log.e(TAG, "Bringing back a coupon photo failed", it) }.isSuccess
+                written && back()
+            }
+        }
+    }
 
     /** Every shelf as the text of its file, by name. */
     suspend fun export(): Map<String, String> = shelves.associate { it.name to it.export() }
@@ -242,7 +254,23 @@ class CollectionStore private constructor(private val context: Context) {
         /** Saves what [next] makes of the list, for changes that touch several items at once. */
         suspend fun replace(next: (List<T>) -> List<T>): Boolean = change(next)
 
-        suspend fun remove(id: Long): Boolean = change { old -> old.filterNot { idOf(it) == id } }
+        /** Removes one and returns the way to put it back where it was; null when it could not be removed. */
+        suspend fun take(id: Long): (suspend () -> Boolean)? {
+            var at = -1
+            var taken: T? = null
+            val ok = change { old ->
+                at = old.indexOfFirst { idOf(it) == id }
+                taken = old.getOrNull(at)
+                old.filterNot { idOf(it) == id }
+            }
+            val item = taken
+            if (!ok || item == null) return null
+            return {
+                change { now ->
+                    if (now.any { idOf(it) == id }) now else now.toMutableList().apply { add(at.coerceAtMost(size), item) }
+                }
+            }
+        }
     }
 
     companion object {

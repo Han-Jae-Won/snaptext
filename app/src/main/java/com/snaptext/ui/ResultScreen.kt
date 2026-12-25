@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,7 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloseFullscreen
 import androidx.compose.material.icons.outlined.Crop
@@ -34,7 +35,6 @@ import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.OpenInFull
-import androidx.compose.material.icons.outlined.WrapText
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -64,6 +64,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.snaptext.ui.theme.AppCard
@@ -147,9 +148,9 @@ fun ResultScreen(
     var shownText by remember(r) { mutableStateOf(initialText) }
     /** [text] was typed in since it last came from the photo. */
     var edited by remember(r) { mutableStateOf(false) }
-    /** Typed text has already replaced the text in history. */
-    var keptEdit by remember(r) { mutableStateOf(false) }
-    // "부분 선택": an adjustable frame in image pixels; only the lines inside it are kept.
+    /** The text of this photo as history has it. */
+    var savedText by remember(r) { mutableStateOf(r.text) }
+    // "일부만 읽기": an adjustable frame in image pixels; only the lines inside it are kept.
     var crop by remember(r) { mutableStateOf<Rect?>(null) }
     var cropHandle by remember { mutableStateOf(CropHandle.NONE) }
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
@@ -172,22 +173,48 @@ fun ResultScreen(
     val accent = MaterialTheme.colorScheme.primary
 
     // History keeps the whole text of the photo, so a tag list never replaces it.
-    fun textUsed(used: String) { if (!tagsOnly) onTextUsed(used) }
-    fun keepEdit(typed: String) {
+    fun textUsed(used: String) {
         if (tagsOnly) return
-        keptEdit = true
-        onTextUsed(typed)
+        savedText = used
+        onTextUsed(used)
     }
-    KeepEdits(text, edited, ::keepEdit)
+    KeepEdits(text, edited, ::textUsed)
+    val undo = rememberTextUndo(r)
+    /** To be called before a change that "되돌리기" can take back. */
+    fun beforeChange(change: Change) {
+        val before = Snapshot(selected, mergeParagraphs, tagsOnly, crop, text, shownText, edited, savedText)
+        undo.before(change) {
+            selected = before.selected
+            mergeParagraphs = before.mergeParagraphs
+            tagsOnly = before.tagsOnly
+            crop = before.crop
+            text = before.text
+            shownText = before.shownText
+            edited = before.edited
+            if (savedText != before.savedText) {
+                savedText = before.savedText
+                onTextUsed(before.savedText)
+            }
+        }
+    }
+    /** Lines picked again on the photo can be picked back, typed text can't. */
+    fun beforePick() { if (edited) beforeChange(Change.PICKED) }
     /** Shows a text made by the app. What was typed before is kept in history first. */
     fun show(next: String) {
-        if (edited && text.isNotBlank()) keepEdit(text)
+        if (edited && text.isNotBlank()) textUsed(text)
         edited = false
         text = next
         shownText = next
     }
 
+    /** A tool made [next] out of the text. */
+    fun replace(next: String) {
+        if (next != text) beforeChange(Change.REPLACED)
+        show(next)
+    }
+
     fun recompute(nextSelected: Set<Int>, nextMerge: Boolean) {
+        beforePick()
         selected = nextSelected
         mergeParagraphs = nextMerge
         val full = joinLines(
@@ -197,19 +224,21 @@ fun ResultScreen(
         show(if (tagsOnly) HashTags.join(full) else full)
     }
     fun showTags(on: Boolean) {
+        beforePick()
         // The first time, the photo is read again more carefully: a plain reading often misses a #.
         // Handwriting has no such second look; its tags come straight from the text.
         if (on && !s.tagsOnly && !r.handwriting) {
             onReRecognize(s.language, true, ReadMode.PRINT)
             return
         }
-        if (edited && text.isNotBlank()) keepEdit(text)
+        if (edited && text.isNotBlank()) textUsed(text)
         edited = false
         tagsOnly = on
         recompute(selected, mergeParagraphs)
     }
 
     fun undoAll() {
+        beforeChange(Change.REPLACED)
         crop = null
         selected = pieces.indices.toSet()
         mergeParagraphs = initialMergeParagraphs
@@ -217,8 +246,10 @@ fun ResultScreen(
         edited = false
         text = initialText
         shownText = initialText
-        if (keptEdit) onTextUsed(r.text)
-        keptEdit = false
+        if (savedText != r.text) {
+            savedText = r.text
+            onTextUsed(r.text)
+        }
     }
 
     val allSelected = pieces.isNotEmpty() && selected.size == pieces.size
@@ -240,6 +271,7 @@ fun ResultScreen(
         return Offset(c.sumOf { it.x.toDouble() }.toFloat() / 4, c.sumOf { it.y.toDouble() }.toFloat() / 4)
     }
     fun applyCrop(rect: Rect) {
+        beforePick()
         crop = rect
         recompute(pieces.indices.filter { rect.contains(centerInImage(it)) }.toSet(), mergeParagraphs)
     }
@@ -259,6 +291,7 @@ fun ResultScreen(
         applyCrop(start)
     }
     fun stopCrop() {
+        beforePick()
         crop = null
         recompute(pieces.indices.toSet(), mergeParagraphs)
     }
@@ -268,7 +301,15 @@ fun ResultScreen(
         Rect(c.minOf { it.x }, c.minOf { it.y }, c.maxOf { it.x }, c.maxOf { it.y }).inflate(6f).contains(p)
     }
 
-    /** What the ··· menu offers for this result. */
+    // With "보낸 뒤 카메라로 돌아가기", each send closes the result so the next shot is one tap away.
+    fun sent() {
+        onSent()
+        if (returnAfterSend) onRetake()
+    }
+    // A guess nobody has looked at should not be sent or collected.
+    val canUse = text.isNotBlank() && (!hardToRead || showGuess)
+
+    /** What "더 하기" offers for this result. */
     fun tools(): List<ToolItem> = buildList {
         val free = !s.reRecognizing
         val hasPieces = pieces.isNotEmpty()
@@ -279,19 +320,25 @@ fun ResultScreen(
         if (hasPieces) {
             add(
                 ToolItem(Tool.SELECT, label = if (allSelected) "선택 해제" else "전체 선택") {
+                    beforePick()
                     crop = null
                     recompute(if (allSelected) emptySet() else pieces.indices.toSet(), mergeParagraphs)
                 },
             )
         }
+        add(ToolItem(Tool.CHAT, canUse) { chatOpen = true })
         add(ToolItem(Tool.TRANSLATE, hasText) { showTranslate = true })
         add(ToolItem(Tool.SPEAK, hasText, if (speaker.speaking) "읽기 멈춤" else "소리로 읽기", inFront = speaker.speaking) { speaker.toggle(text) })
         add(ToolItem(Tool.TAGS, free && hasPieces, if (tagsOnly) "전체 글 보기" else "# 태그만 뽑기") { showTags(!tagsOnly) })
         add(ToolItem(Tool.NOUNS, hasText) { showNouns = true })
         add(ToolItem(Tool.AMOUNTS, hasText) { showAmounts = true })
+        if (hasPieces && !tagsOnly) {
+            add(ToolItem(Tool.LINES, label = if (mergeParagraphs) "줄바꿈 그대로 보기" else "끊긴 줄 잇기") { recompute(selected, !mergeParagraphs) })
+        }
         add(ToolItem(Tool.COMPARE, hasText) { showCompare = true })
         add(ToolItem(Tool.REDACT, free && hasPieces) { showRedact = true })
         add(ToolItem(Tool.PHOTO_TRANSLATION, free && hasPieces) { showPhotoTranslation = true })
+        add(ToolItem(Tool.SEND_PC, canUse) { textUsed(text); onSendToPc(text); sent() })
         add(
             ToolItem(Tool.TABLE, selected.isNotEmpty()) {
                 val table = joinLinesAsTable(pieces.filterIndexed { i, _ -> i in selected }.map { it.box to it.text })
@@ -299,8 +346,7 @@ fun ResultScreen(
             },
         )
         add(ToolItem(Tool.FILE, hasText) { textUsed(text); showSaveDialog = true })
-        // A guess nobody has looked at should not be collected.
-        addAll(extraItems(hasPhoto = free, hasText = free && hasText && (!hardToRead || showGuess)) { extra = it })
+        addAll(extraItems(hasPhoto = free, hasText = free && canUse) { extra = it })
     }
 
     // The photo stays small so the text has the room; it grows while a part of it is being picked.
@@ -461,33 +507,27 @@ fun ResultScreen(
                     ) { Text("인쇄로 다시 읽기") }
                 }
             }
-            // Only the paragraph toggle (or "# 태그만" while it is on) stays visible; everything else lives in the "···" menu.
+            // One switch for the photo; everything else is under "더 하기".
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                if (pieces.isNotEmpty() && tagsOnly) {
-                    ChoiceChip(
-                        selected = true,
-                        onClick = { showTags(false) },
-                        label = { Text("# 태그만") },
-                        trailingIcon = { Icon(Icons.Outlined.Close, contentDescription = "전체 글 보기", modifier = Modifier.size(16.dp)) },
-                    )
-                } else if (pieces.isNotEmpty()) {
-                    ChoiceChip(
-                        selected = mergeParagraphs,
-                        onClick = { recompute(selected, !mergeParagraphs) },
-                        label = { Text(if (mergeParagraphs) "문단 합치기" else "원문 줄바꿈") },
-                        leadingIcon = { Icon(Icons.Outlined.WrapText, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    )
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (pieces.isNotEmpty()) {
+                        ChoiceChip(
+                            selected = crop != null,
+                            onClick = { if (crop == null) startCrop() else stopCrop() },
+                            label = { Text("일부만 읽기") },
+                            leadingIcon = { Icon(if (crop != null) Icons.Outlined.Check else Icons.Outlined.Crop, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        )
+                    }
+                    if (pieces.isNotEmpty() && tagsOnly) {
+                        ChoiceChip(
+                            selected = true,
+                            onClick = { showTags(false) },
+                            label = { Text("# 태그만") },
+                            trailingIcon = { Icon(Icons.Outlined.Close, contentDescription = "전체 글 보기", modifier = Modifier.size(16.dp)) },
+                        )
+                    }
+                    if (undo.available) QuietButton(onClick = undo::undo) { Text("되돌리기", fontWeight = FontWeight.Bold, maxLines = 1) }
                 }
-                if (pieces.isNotEmpty()) {
-                    Spacer(Modifier.width(8.dp))
-                    ChoiceChip(
-                        selected = crop != null,
-                        onClick = { if (crop == null) startCrop() else stopCrop() },
-                        label = { Text("부분 선택") },
-                        leadingIcon = { Icon(Icons.Outlined.Crop, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    )
-                }
-                Spacer(Modifier.weight(1f))
                 ToolMenu(
                     items = tools(),
                     onOpenCollection = { extra = Extra.COLLECTION },
@@ -507,7 +547,13 @@ fun ResultScreen(
                 OutlinedTextField(
                     colors = fieldColors(),
                     value = text,
-                    onValueChange = { if (it != text) edited = true; text = it },
+                    onValueChange = {
+                        if (it != text) {
+                            beforeChange(Change.TYPED)
+                            edited = true
+                            text = it
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth().weight(1f),
                     textStyle = ReadingText,
                     placeholder = if (tagsOnly) {
@@ -516,17 +562,11 @@ fun ResultScreen(
                 )
                 // One card at a time. A private document gets no offer to keep it somewhere.
                 RememberWord(shownText, text, edited) {
-                    if (tagsOnly || s.private) SmartActionChips(text) else NextSteps(text, s.historyId, onOpen = { extra = it })
+                    if (tagsOnly) SmartActionChips(text) else NextSteps(text, s.historyId, s.private, onRedact = { showRedact = true }, onOpen = { extra = it })
                 }
             }
             Spacer(Modifier.height(8.dp))
-            // With "보낸 뒤 카메라로 돌아가기", each send closes the result so the next shot is one tap away.
-            // A guess nobody has looked at should not be sent.
-            val canUse = text.isNotBlank() && (!hardToRead || showGuess)
-            fun sent() {
-                onSent()
-                if (returnAfterSend) onRetake()
-            }
+            // The same three in the same place, whatever was read.
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PrimaryButton(
                     onClick = { textUsed(text); ShareHelper.copyToClipboard(context, text); sent() },
@@ -546,17 +586,7 @@ fun ResultScreen(
                     enabled = canUse,
                     modifier = Modifier.weight(1f),
                 ) { ButtonLabel("공유") }
-                IconButton(onClick = { chatOpen = true }, enabled = canUse) {
-                    Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = "챗봇에게 물어보기")
-                }
-            }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                QuietButton(onClick = onRetake, modifier = Modifier.weight(1f)) { Text("다시 찍기") }
-                QuietButton(
-                    onClick = { textUsed(text); onSendToPc(text); sent() },
-                    enabled = canUse,
-                    modifier = Modifier.weight(1f),
-                ) { Text("PC로") }
+                SecondaryButton(onClick = onRetake, modifier = Modifier.weight(1.4f)) { ButtonLabel("다시 찍기") }
             }
         }
     }
@@ -568,7 +598,7 @@ fun ResultScreen(
             layoutTable = {
                 joinLinesAsTable(pieces.filterIndexed { i, _ -> i in selected }.map { it.box to it.text })
             },
-            onApply = ::show,
+            onApply = ::replace,
             onClose = { chatOpen = false },
         )
     }
@@ -588,13 +618,13 @@ fun ResultScreen(
     if (showTranslate) {
         TranslateDialog(
             sourceText = text,
-            onApply = ::show,
+            onApply = ::replace,
             onDismiss = { showTranslate = false },
         )
     }
 
     if (showAmounts) AmountDialog(text = text, onDismiss = { showAmounts = false })
-    if (showNouns) NounsDialog(text = text, onApply = ::show, onDismiss = { showNouns = false })
+    if (showNouns) NounsDialog(text = text, onApply = ::replace, onDismiss = { showNouns = false })
     extra?.let { open ->
         ExtraTools(
             open = open,
@@ -605,7 +635,7 @@ fun ResultScreen(
             historyId = s.historyId,
             frame = crop,
             onReadBoard = { onReadBoard(crop) },
-            onApply = ::show,
+            onApply = ::replace,
         )
     }
     if (showCompare) CompareTool(text, s.historyId, records, onClose = { showCompare = false })
@@ -619,6 +649,18 @@ fun ResultScreen(
     }
     if (showPhotoTranslation) PhotoTranslateScreen(s.photo, readPieces = { pieces }, onClose = { showPhotoTranslation = false })
 }
+
+/** All that shows on the result screen and can be changed there. */
+private class Snapshot(
+    val selected: Set<Int>,
+    val mergeParagraphs: Boolean,
+    val tagsOnly: Boolean,
+    val crop: Rect?,
+    val text: String,
+    val shownText: String,
+    val edited: Boolean,
+    val savedText: String,
+)
 
 /**
  * Offers the one-time download of the handwriting model, shows its progress, and goes on to read the photo
@@ -700,7 +742,7 @@ private fun PrivateNote() {
         val soft = MaterialTheme.colorScheme.onSurfaceVariant
         Icon(Icons.Outlined.Lock, contentDescription = null, tint = soft, modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(8.dp))
-        Text("민감 문서 · 닫으면 사진과 글이 사라져요", color = soft, style = MaterialTheme.typography.bodyMedium)
+        Text("기록 안 남김 · 닫으면 사진과 글이 사라져요", color = soft, style = MaterialTheme.typography.bodyMedium)
     }
 }
 
@@ -797,7 +839,7 @@ fun BatchResultScreen(
                     onClick = { onSendToPc(text) },
                     enabled = text.isNotBlank(),
                     modifier = Modifier.weight(1f),
-                ) { Text("PC로") }
+                ) { Text("컴퓨터로 보내기") }
             }
         }
     }

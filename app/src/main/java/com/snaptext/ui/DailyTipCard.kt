@@ -15,9 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.CameraAlt
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.FilterNone
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.QrCode2
@@ -66,9 +64,7 @@ private val DailyTip.icon: ImageVector
         DailyTip.PRIVATE -> Icons.Outlined.Lock
         DailyTip.BATCH -> Icons.Outlined.FilterNone
         DailyTip.WORDS -> Icons.Outlined.Spellcheck
-        DailyTip.PC -> Icons.Outlined.Computer
         DailyTip.SCREEN -> Icons.Outlined.Smartphone
-        DailyTip.CHAT -> Icons.Outlined.ChatBubbleOutline
         DailyTip.QR -> Icons.Outlined.QrCode2
         DailyTip.STILL -> Icons.Outlined.AutoFixHigh
         else -> Icons.Outlined.CameraAlt

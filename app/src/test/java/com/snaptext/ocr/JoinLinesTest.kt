@@ -190,4 +190,37 @@ class JoinLinesTest {
         assertEquals("110-23 456-7890", fixDigits("110-23 456-7890"))
         assertEquals("010-123 456-7890", fixDigits("010-123 456-7890"))
     }
+
+    /** Rows 26 px apart that all end at the right edge, as on a receipt. */
+    private fun rows(vararg rows: Pair<String, String?>) = rows.flatMapIndexed { i, (left, right) ->
+        val y = i * 26f
+        if (right == null) listOf(box(0f, y, 400f) to left) else listOf(box(0f, y, 90f) to left, box(330f, y, 70f) to right)
+    }
+
+    @Test
+    fun keepsReceiptRowsApart() {
+        val text = joinLines(rows("행복마트 강남점" to null, "우유 1L" to "2,900", "할인" to "-1,300", "합계" to "14,000", "카드결제" to "14,000"), true)
+        assertEquals("행복마트 강남점\n우유 1L 2,900\n할인 -1,300\n합계 14,000\n카드결제 14,000", text)
+        // The item and its price read as one piece.
+        assertEquals("우유 1L 2,900\n식빵 3,500원", joinLines(rows("우유 1L 2,900" to null, "식빵 3,500원" to null), true))
+    }
+
+    @Test
+    fun keepsLabelledLinesAndListItemsApart() {
+        val lines = listOf("연락처 010-1234-5678", "메일 a@example.com", "참석자: 김천수, 이영희", "날짜: 2027년 1월 15일", "- 예산 확정", "2. 일정 공유", "제2조 보증금")
+        assertEquals(lines.joinToString("\n"), joinLines(rows(*lines.map { it to null }.toTypedArray()), true))
+    }
+
+    @Test
+    fun stillJoinsParagraphs() {
+        val text = joinLines(rows("보증금은 계약할 때 5,000,000" to null, "원을 내고 나머지는 제2조에" to null, "제2조에 적은 날 낸다" to null), true)
+        assertEquals("보증금은 계약할 때 5,000,000 원을 내고 나머지는 제2조에 제2조에 적은 날 낸다", text)
+    }
+
+    @Test
+    fun repairsCommasInLinks() {
+        assertEquals("https://example.com/a,b 참고", fixLinks("https://example,com/a,b 참고"))
+        assertEquals("www.snaptext.co.kr, 문의", fixLinks("www,snaptext.co,kr, 문의"))
+        assertEquals("1,000원, example,com", fixLinks("1,000원, example,com"))
+    }
 }

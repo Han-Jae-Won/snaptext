@@ -78,7 +78,8 @@ private fun style(size: Int, lineHeight: Float, weight: FontWeight = FontWeight.
 private val Title = style(20, 1.4f, FontWeight.Bold)
 private val Body = style(16, 1.5f)
 private val Support = style(14, 1.45f)
-private val Small = style(12, 1.4f)
+/** Explanations: as large as [Support], since smaller ones are hard to read; the soft ink sets them apart. */
+private val Small = Support
 
 private val AppTypography = Typography(
     displayLarge = Title, displayMedium = Title, displaySmall = Title,

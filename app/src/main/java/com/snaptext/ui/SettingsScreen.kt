@@ -202,9 +202,9 @@ fun SettingsScreen(
                 }
             }
 
-            Section("PC로 보내기", settings.pcMethod.label) {
+            Section("컴퓨터로 보내기", settings.pcMethod.label) {
                 Text(
-                    "결과 화면의 \"PC로\" 버튼이 어떻게 보낼지 골라요.",
+                    "\"더 하기\"의 \"컴퓨터로 보내기\"가 어떻게 보낼지 골라요.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
@@ -213,8 +213,8 @@ fun SettingsScreen(
                     Choice(m.label, m.sub, settings.pcMethod == m) { onChange { it.copy(pcMethod = m) } }
                 }
                 ToggleRow(
-                    title = "PC 브라우저로 받기",
-                    subtitle = "켜 두면 \"PC로\"를 누른 글이 같은 Wi-Fi의 PC 페이지에 나타나요 · 10분 동안 안 쓰면 꺼져요",
+                    title = "컴퓨터 브라우저로 받기",
+                    subtitle = "켜 두면 \"컴퓨터로 보내기\"를 누른 글이 같은 Wi-Fi의 컴퓨터 페이지에 나타나요 · 10분 동안 안 쓰면 꺼져요",
                     checked = settings.pcServer,
                     onCheckedChange = { checked -> onChange { it.copy(pcServer = checked) } },
                 )
@@ -239,7 +239,7 @@ fun SettingsScreen(
                 }
                 ToggleRow(
                     title = "보낸 뒤 카메라로 돌아가기",
-                    subtitle = "복사·공유·PC로를 누르면 결과 화면이 닫혀 바로 다음 장을 찍어요",
+                    subtitle = "복사, 공유, 컴퓨터로 보내기를 누르면 결과 화면이 닫혀 바로 다음 장을 찍어요",
                     checked = settings.returnAfterSend,
                     onCheckedChange = { checked -> onChange { it.copy(returnAfterSend = checked) } },
                 )
@@ -252,7 +252,7 @@ fun SettingsScreen(
 
             Section("최근 기록 보관", if (settings.historyLimit == 0) "모두 두기" else "최근 ${"%,d".format(settings.historyLimit)}개") { HistoryLimit(settings, records, onHistoryLimit) }
 
-            Section("백업", backupWork ?: "기록과 모음을 파일 하나로") { BackupRows(backupWork, onSaveBackup, onRestoreBackup) }
+            Section("백업", backupWork ?: "기록과 모아 둔 것을 파일 하나로") { BackupRows(backupWork, onSaveBackup, onRestoreBackup) }
 
             Section("화면 테마", settings.theme.label) {
                 ThemeMode.entries.forEach { t ->
@@ -270,7 +270,7 @@ fun SettingsScreen(
                 DailyTip.named(settings.lastTip)?.let { DailyTipCard(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
             }
 
-            Section("··· 메뉴", "자주 쓰는 기능이 앞에 나와요") { MenuReset() }
+            Section("더 하기", "자주 쓰는 기능이 위에 나와요") { MenuReset() }
 
             Section("읽기 속도", speedLine()) { SpeedInfo() }
             }
@@ -348,7 +348,7 @@ private fun BackupRows(work: String?, onSave: (Uri) -> Unit, onRestore: (Uri) ->
     val open = rememberLauncherForActivityResult(OpenLocalDocument()) { if (it != null) onRestore(it) }
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
         Text(
-            "최근 기록과 모음을 파일 하나에 담아요. 폰을 바꾸면 이 파일을 새 폰으로 옮겨 불러오세요. 이미 있는 것은 그대로 두고 없는 것만 더해요.",
+            "최근 기록과 모아 둔 것을 파일 하나에 담아요. 폰을 바꾸면 이 파일을 새 폰으로 옮겨 불러오세요. 이미 있는 것은 그대로 두고 없는 것만 더해요.",
             style = MaterialTheme.typography.bodyMedium,
         )
         Text(
@@ -448,10 +448,10 @@ private fun MenuReset() {
     val counts by use.counts.collectAsState()
     Column(Modifier.padding(horizontal = 16.dp)) {
         Text(
-            "결과 화면의 ··· 메뉴에는 자주 쓴 기능 ${ToolUse.FRONT}개만 나오고, 나머지는 \"모든 기능\"에 있어요. 쓴 횟수는 이 폰 안에서만 세요.",
+            "\"더 하기\"를 누르면 자주 쓴 기능 ${ToolUse.FRONT}개가 맨 위에 나와요. 쓴 횟수는 이 폰 안에서만 세요.",
             style = MaterialTheme.typography.bodyMedium,
         )
-        QuietButton(onClick = use::clear, enabled = counts.isNotEmpty()) { Text("메뉴를 처음처럼") }
+        QuietButton(onClick = use::clear, enabled = counts.isNotEmpty()) { Text("순서를 처음처럼") }
     }
 }
 
