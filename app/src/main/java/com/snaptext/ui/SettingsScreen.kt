@@ -67,6 +67,7 @@ import com.snaptext.ui.theme.Space
 import com.snaptext.ui.theme.fieldColors
 import com.snaptext.ui.theme.quietRadioColors
 import com.snaptext.ui.theme.quietSwitchColors
+import com.snaptext.BuildConfig
 import com.snaptext.CollectionStore
 import com.snaptext.CreateLocalDocument
 import com.snaptext.DailyTip
@@ -273,7 +274,8 @@ fun SettingsScreen(
                     checked = settings.dailyTip,
                     onCheckedChange = { checked -> onChange { it.copy(dailyTip = checked) } },
                 )
-                DailyTip.named(settings.lastTip)?.let { DailyTipCard(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
+                // Before the first tip, the one that comes first.
+                DailyTipCard(DailyTip.named(settings.lastTip) ?: DailyTip.next(null, emptySet()), Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             }
 
             Section("더 하기", "자주 쓰는 기능이 위에 나와요") { MenuReset() }
@@ -289,6 +291,12 @@ fun SettingsScreen(
                 Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             }
+            Text(
+                "버전 ${BuildConfig.VERSION_NAME} · " + if (BuildConfig.NUMBER == 0) "직접 만든 빌드" else "빌드 ${BuildConfig.NUMBER} · ${BuildConfig.TIME}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 16.dp),
+            )
             Spacer(Modifier.height(32.dp))
         }
     }

@@ -1,8 +1,16 @@
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+// GitHub counts its builds up, so a newer one always installs over an older one. 0 on a developer's computer.
+val buildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0
+val buildTime = if (buildNumber == 0) "" else ZonedDateTime.now(ZoneId.of("Asia/Seoul")).format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
 
 android {
     namespace = "com.snaptext"
@@ -12,8 +20,10 @@ android {
         applicationId = "com.snaptext"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
+        versionCode = maxOf(buildNumber, 1)
         versionName = "0.1.0"
+        buildConfigField("int", "NUMBER", "$buildNumber")
+        buildConfigField("String", "TIME", "\"$buildTime\"")
         ndk {
             // Real phones are arm64; keeps the APK small (ML Kit ships per-ABI native libs).
             abiFilters += listOf("arm64-v8a")
@@ -47,6 +57,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
