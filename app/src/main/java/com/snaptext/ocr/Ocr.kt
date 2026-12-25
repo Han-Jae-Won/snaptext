@@ -225,9 +225,26 @@ private class Layout(val lineH: Float) {
     }
 }
 
+/** The start of something new, never the rest of a wrapped line: "날짜: ", "- ", "1. ", "제2조", a link. */
+private val ownLineStart = Regex("""^\s*(?:\p{L}[\p{L}\p{N} ]{0,9}\s?[:：](?!/)|[-•·▪※]\s?\p{L}|\d{1,2}[.)]\s|제\s?\d+\s?조[\s(]|https?://|www\.)""")
+
+/** A phone number, an account or an email closes its line. */
+private val contactEnd = Regex("""(?:\d-\d{3,}|\S@\S+\.\p{L}+)\s*$""")
+private val amountEnd = Regex("""\d{1,3}(?:,\d{3})+\s*원?\s*$""")
+
+private fun startsOwnLine(previous: String, line: String) = ownLineStart.containsMatchIn(line) ||
+    contactEnd.containsMatchIn(previous) || amountEnd.containsMatchIn(previous) && amountEnd.containsMatchIn(line)
+
+/** Whether a row has cells far apart, such as an item and its price; running text never does. */
+private fun hasCells(row: List<Item>): Boolean {
+    val sorted = row.map { it.first }.sortedBy { it.minX }
+    return sorted.zipWithNext().any { (a, b) -> b.minX - a.maxX > 2f * max(a.height, b.height) }
+}
+
 /**
  * Joins one region: pieces whose vertical centres are close share a line. With [mergeParagraphs],
  * a line that runs to the right edge of the region is treated as wrapped and joined with the next.
+ * Rows of a receipt or table, labelled lines and list items reach the edge as well, but stay lines of their own.
  */
 private fun joinRegion(items: List<Item>, mergeParagraphs: Boolean): String {
     if (items.isEmpty()) return ""
@@ -242,6 +259,7 @@ private fun joinRegion(items: List<Item>, mergeParagraphs: Boolean): String {
         val cs = l.flatMap { it.first.corners }
         Geo(cs.minOf { it.x }, cs.maxOf { it.x }, cs.minOf { it.y }, cs.maxOf { it.y })
     }
+    val cells = lines.map(::hasCells)
     val blockLeft = geo.minOf { it.left }
     val blockRight = geo.maxOf { it.right }
     val typicalH = median(geo.map { it.h })
@@ -258,7 +276,8 @@ private fun joinRegion(items: List<Item>, mergeParagraphs: Boolean): String {
         val similarSize = max(prev.h, cur.h) / h < 1.5f
         val prevTrimmed = texts[i - 1].trimEnd()
         val endsSentence = prevTrimmed.lastOrNull()?.let { it in ".:!?。" } ?: false
-        if (prevReachesEdge && curStartsAtLeft && closeBelow && similarSize && !endsSentence) {
+        val separate = cells[i - 1] || cells[i] || startsOwnLine(prevTrimmed, texts[i])
+        if (prevReachesEdge && curStartsAtLeft && closeBelow && similarSize && !endsSentence && !separate) {
             if (prevTrimmed.endsWith("-") && prevTrimmed.length > 1 && prevTrimmed[prevTrimmed.length - 2].isLetter()) {
                 val trailingSpaces = texts[i - 1].length - prevTrimmed.length
                 sb.setLength(sb.length - trailingSpaces - 1) // re-join an English word split by a hyphen
@@ -371,6 +390,11 @@ private fun fixLookalikes(text: String): String = numberishToken.replace(text) {
     if (!ok) return@replace t
     digitGroup.replace(t) { g -> fixDigitGroup(g.value, first = g.range.first == 0) }
 }
+
+/** A host never holds a comma: "https://example,com/notice" was read from a small dot. */
+fun fixLinks(text: String): String = linkHost.replace(text) { it.value.replace(',', '.') }
+
+private val linkHost = Regex("""(?i)\b(?:https?://|www[.,])[a-z0-9-]+(?:[.,][a-z0-9-]+)+""")
 
 private val digitGroup = Regex("""[^,.\-:/]+""")
 

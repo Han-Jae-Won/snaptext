@@ -119,8 +119,8 @@ object MlKitOcr {
             currentCoroutineContext().ensureActive()
             pieces = retryWeakLines(work, pieces, client)
 
-            // 4. Digit look-alikes inside numbers.
-            pieces = pieces.map { it.copy(text = fixDigits(it.text)) }
+            // 4. Digit look-alikes inside numbers, commas inside links.
+            pieces = pieces.map { it.copy(text = fixLinks(fixDigits(it.text))) }
 
             // "# 태그만": one reading often loses a # or misreads a tag, so several readings vote.
             if (findTags) {
