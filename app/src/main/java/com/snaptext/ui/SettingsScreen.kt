@@ -68,6 +68,7 @@ import com.snaptext.ui.theme.quietRadioColors
 import com.snaptext.ui.theme.quietSwitchColors
 import com.snaptext.CollectionStore
 import com.snaptext.CreateLocalDocument
+import com.snaptext.DailyTip
 import com.snaptext.HandwritingModel
 import com.snaptext.OpenLocalDocument
 import com.snaptext.Reminders
@@ -257,6 +258,16 @@ fun SettingsScreen(
                 ThemeMode.entries.forEach { t ->
                     Choice(t.label, null, settings.theme == t) { onChange { it.copy(theme = t) } }
                 }
+            }
+
+            Section("또박이", if (settings.dailyTip) "하루에 하나씩 기능을 알려 줘요" else "쉬는 중이에요") {
+                ToggleRow(
+                    title = "하루 한 번 기능 소개",
+                    subtitle = "카메라를 켜면 또박이가 나와 기능 하나를 알려 줘요",
+                    checked = settings.dailyTip,
+                    onCheckedChange = { checked -> onChange { it.copy(dailyTip = checked) } },
+                )
+                DailyTip.named(settings.lastTip)?.let { DailyTipCard(it, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
             }
 
             Section("더 하기", "자주 쓰는 기능이 위에 나와요") { MenuReset() }

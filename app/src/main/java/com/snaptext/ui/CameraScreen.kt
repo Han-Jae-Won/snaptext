@@ -118,6 +118,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -130,6 +131,7 @@ import com.snaptext.ui.theme.QuietMenu
 import com.snaptext.ui.theme.Space
 import com.snaptext.ui.theme.appTween
 import com.snaptext.ui.theme.pressScale
+import com.snaptext.DailyTip
 import com.snaptext.IncomingFiles
 import com.snaptext.LaunchAction
 import com.snaptext.OpenLocalDocument
@@ -143,6 +145,7 @@ import com.snaptext.ocr.LiveScanResult
 import com.snaptext.Settings
 import com.snaptext.ShareHelper
 import com.snaptext.SmartActions
+import com.snaptext.ToolUse
 import com.snaptext.connectWifi
 import android.content.Intent
 import android.net.Uri
@@ -153,6 +156,7 @@ import com.snaptext.ocr.ReadMode
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
@@ -288,7 +292,8 @@ private fun CameraContent(
     // The first photo says enough: the hint on the camera does not come back after it.
     val started = pending > 0 || state !is OcrUiState.Idle
     LaunchedEffect(started) {
-        if (started && !settings.onboarded) vm.updateSettings { it.copy(onboarded = true) }
+        // 또박이 waits until tomorrow: enough is new on the first day.
+        if (started && !settings.onboarded) vm.updateSettings { it.copy(onboarded = true, tipDay = LocalDate.now().toString()) }
     }
 
     LaunchedEffect(liveScanActive) {
@@ -493,6 +498,31 @@ private fun CameraContent(
         }
     }
 
+    // 또박이 comes once a day, a moment after the camera is there, and leaves as soon as a photo is taken or
+    // another screen opens. Gone within two seconds, it was hardly read, so it comes back the next time.
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    LifecycleResumeEffect(Unit) {
+        today = LocalDate.now()
+        onPauseOrDispose {}
+    }
+    var tip by remember { mutableStateOf<DailyTip?>(null) }
+    var tipGreets by remember { mutableStateOf(false) }
+    fun tipTold(told: DailyTip) = vm.updateSettings { it.copy(tipDay = today.toString(), lastTip = told.name) }
+    val tipWelcome = cameraVisible && settings.onboarded && settings.dailyTip && !settings.privateMode && !batchMode && pending == 0
+    LaunchedEffect(tipWelcome, today) {
+        if (!tipWelcome) {
+            tip = null
+        } else if (DailyTip.due(settings, today)) {
+            kotlinx.coroutines.delay(800)
+            val last = DailyTip.named(settings.lastTip)
+            val next = DailyTip.next(last, ToolUse.get(context).counts.value.keys)
+            tipGreets = settings.lastTip == null
+            tip = next
+            kotlinx.coroutines.delay(2000)
+            if (tip == next) tipTold(next)
+        }
+    }
+
     // Volume keys act as a shutter while the camera is showing.
     val canShootByKey by rememberUpdatedState(cameraVisible)
     DisposableEffect(hasPermission) {
@@ -663,6 +693,14 @@ private fun CameraContent(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                tip?.let { told ->
+                    DailyTipCard(
+                        told,
+                        Modifier.padding(start = 12.dp, end = Space.edge),
+                        greeting = DailyTip.HELLO.takeIf { tipGreets },
+                        onClose = { tip = null; tipTold(told) },
+                    )
+                }
                 // Photos of "여러 장" so far, or the way back for those just taken out.
                 removedPages?.takeIf { !showPages }?.let {
                     UndoNotice("모은 사진 ${it.count}장을 뺐어요", onUndo = vm::undoRemovePages, modifier = Modifier.padding(horizontal = Space.edge))

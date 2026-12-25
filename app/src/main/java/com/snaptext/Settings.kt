@@ -54,6 +54,11 @@ data class Settings(
     val reminderHour: Int = 9,
     /** "기록 안 남기기": photos and texts are not kept, and sharing goes through 개인정보 가리기. Stays on until switched off. */
     val privateMode: Boolean = false,
+    /** 또박이 tells about one feature a day. */
+    val dailyTip: Boolean = true,
+    /** The day (yyyy-mm-dd) of the last tip, and the name of its [DailyTip]. */
+    val tipDay: String? = null,
+    val lastTip: String? = null,
 ) {
     /** What happens after a photo. A private one is always shown first: nothing is copied or sent on its own. */
     val outputNow: OutputMode get() = if (privateMode) OutputMode.RESULT else output
@@ -107,6 +112,9 @@ class SettingsRepository private constructor(context: Context) {
         couponReminder = prefs.getBoolean("couponReminder", true),
         reminderHour = prefs.getInt("reminderHour", 9),
         privateMode = prefs.getBoolean("privateMode", false),
+        dailyTip = prefs.getBoolean("dailyTip", true),
+        tipDay = prefs.getString("tipDay", null),
+        lastTip = prefs.getString("lastTip", null),
     )
 
     fun update(change: (Settings) -> Settings) {
@@ -136,6 +144,9 @@ class SettingsRepository private constructor(context: Context) {
             .putBoolean("couponReminder", s.couponReminder)
             .putInt("reminderHour", s.reminderHour)
             .putBoolean("privateMode", s.privateMode)
+            .putBoolean("dailyTip", s.dailyTip)
+            .putString("tipDay", s.tipDay)
+            .putString("lastTip", s.lastTip)
             .apply()
         _settings.value = s
     }
