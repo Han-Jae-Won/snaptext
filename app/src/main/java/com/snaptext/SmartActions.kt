@@ -34,6 +34,7 @@ object SmartActions {
     internal val monthDayRegex = Regex("""(?<!\d)(\d{1,2})\s*월\s*(\d{1,2})\s*일""")
     // 19:30 / 오후 7시 30분 / 7시
     private val clockRegex = Regex("""(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)""")
+    private val lateMidnight = Regex("""^[^\d]*밤\s*12\s*시""")
     private val hourRegex = Regex("""(오전|오후|저녁|밤|낮|아침)?\s*(\d{1,2})\s*시(?:\s*(\d{1,2})\s*분|\s*(반))?""")
 
     // 서울 강남구 테헤란로 123 / 경기도 성남시 분당구 판교역로 235 / 강남구 역삼동 123-4
@@ -186,7 +187,7 @@ object SmartActions {
     private fun events(text: String, today: LocalDate): List<SmartAction> {
         val days = days(text, today)
         val docTitle = text.lines().map { it.trim() }.firstOrNull { it.isNotEmpty() }?.take(40).orEmpty()
-        class Found(val day: Day, val last: Day?, val time: String?)
+        class Found(val day: Day, val last: Day?, val time: String?, val date: LocalDate)
         val found = ArrayList<Found>()
         var i = 0
         while (i < days.size) {
@@ -197,13 +198,16 @@ object SmartActions {
             i += if (last == null) 1 else 2
             // Look for a time on the same line, after the date and before the next one.
             val rest = text.substring(from, days.getOrNull(i)?.from ?: text.length).lineSequence().first()
-            found += Found(day, last, if (last == null) time(rest) else null)
+            val time = if (last == null) time(rest) else null
+            // "12월 31일 밤 12시" is the midnight that ends the day.
+            val midnight = time != null && lateMidnight.containsMatchIn(rest)
+            found += Found(day, last, time, if (midnight) day.date.plusDays(1) else day.date)
         }
         // What is over needs no reminder, unless there is nothing else.
-        val shown = found.filter { (it.last ?: it.day).date >= today }.ifEmpty { found.take(1) }.take(MAX_EVENTS)
+        val shown = found.filter { (it.last?.date ?: it.date) >= today }.ifEmpty { found.take(1) }.take(MAX_EVENTS)
         return shown.map { f ->
             val own = if (shown.size > 1) ownTitle(text, f.day) else null
-            val date = f.day.date
+            val date = f.date
             val extras = buildMap {
                 put("date", date.toString())
                 f.last?.let { put("end", it.date.toString()) }
@@ -231,7 +235,8 @@ object SmartActions {
         val m = hourRegex.find(rest) ?: return null
         var h = m.groupValues[2].toInt()
         if (m.groupValues[1] in setOf("오후", "저녁", "밤") && h < 12) h += 12
-        if (m.groupValues[1] == "오전" && h == 12) h = 0
+        if (m.groupValues[1] == "낮" && h in 1..5) h += 12
+        if (m.groupValues[1] in setOf("오전", "밤") && h == 12) h = 0
         val minute = m.groupValues[3].toIntOrNull() ?: if (m.groupValues[4].isNotEmpty()) 30 else 0
         return if (h in 0..23 && minute in 0..59) "%02d:%02d".format(h, minute) else null
     }
