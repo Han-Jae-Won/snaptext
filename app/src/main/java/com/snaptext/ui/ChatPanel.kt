@@ -115,6 +115,7 @@ fun ChatPanel(
     onClose: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val deletion = rememberDeletion()
     val half = panelShare()
     var expanded by remember { mutableStateOf(false) }
     val share = remember { Animatable(0f) }
@@ -165,7 +166,7 @@ fun ChatPanel(
                     Row(Modifier.fillMaxWidth().padding(start = Space.edge, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("물어보기", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                         if (session.messages.isNotEmpty()) {
-                            IconButton(onClick = session::clear) {
+                            IconButton(onClick = { deletion.gone = Deletion.Gone("대화를 지웠어요", session.clear()) }) {
                                 Icon(Icons.Outlined.DeleteOutline, contentDescription = "대화 지우기")
                             }
                         }
@@ -178,6 +179,7 @@ fun ChatPanel(
                     }
                 }
                 Conversation(session, text, onApply, Modifier.weight(1f))
+                DeletionNotice(deletion, Modifier.padding(horizontal = Space.edge, vertical = 8.dp))
                 Questions(session, text) { question, intent -> session.ask(question, intent, text, layoutTable) }
             }
         }

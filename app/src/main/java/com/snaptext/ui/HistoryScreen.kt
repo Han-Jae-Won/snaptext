@@ -5,7 +5,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.automirrored.outlined.Label
-import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.snaptext.ui.theme.ChoiceChip
 import android.text.format.DateFormat
@@ -33,6 +32,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Handyman
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.Search
@@ -47,6 +47,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,7 +68,9 @@ import com.snaptext.ui.theme.fieldColors
 import com.snaptext.HistoryItem
 import com.snaptext.HistoryStore
 import com.snaptext.ShareHelper
+import com.snaptext.Tool
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Date
 
@@ -81,25 +84,41 @@ fun HistoryScreen(
     onClose: () -> Unit,
 ) {
     var openId by remember { mutableStateOf<Long?>(null) }
+    /** The tool that the open record was picked for. */
+    var openWith by remember { mutableStateOf<Tool?>(null) }
+    var showTools by remember { mutableStateOf(false) }
     // Up here, so the search is still there after looking at a record.
     var query by remember { mutableStateOf("") }
     var chosen by remember { mutableStateOf<String?>(null) }
     val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     val current = openId?.let { id -> items.firstOrNull { it.id == id } }
     if (current != null) {
-        BackHandler { openId = null }
+        fun close() { openId = null; openWith = null }
+        BackHandler { close() }
         HistoryDetail(
             item = current,
             all = items,
             vm = vm,
+            start = openWith,
             onReopen = { onReopen(current) },
-            onClose = { openId = null },
+            onClose = ::close,
         )
         return
     }
-    var showCollection by remember { mutableStateOf(false) }
-    if (showCollection) {
-        CollectionScreen(onClose = { showCollection = false })
+    if (showTools) {
+        ToolsScreen(
+            items = items,
+            onUse = { tool, item ->
+                if (tool == Tool.SEND_PC) {
+                    scope.launch { vm.sendToPc(withContext(Dispatchers.IO) { item.text }) }
+                } else {
+                    openWith = tool
+                    openId = item.id
+                }
+            },
+            onClose = { showTools = false },
+        )
         return
     }
     var comparing by remember { mutableStateOf<List<HistoryItem>>(emptyList()) }
@@ -152,7 +171,11 @@ fun HistoryScreen(
                 }
             } else {
                 ScreenTitle("최근 기록", onBack = onClose) {
-                    QuietButton(onClick = { showCollection = true }) { Text("모음") }
+                    QuietButton(onClick = { showTools = true }) {
+                        Icon(Icons.Outlined.Handyman, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("도구")
+                    }
                 }
             }
             if (picked.size == 2) {
@@ -249,7 +272,7 @@ fun HistoryScreen(
                 }
             }
         }
-        if (deleted > 0) UndoNotice(deleted, onUndo = vm::undoDelete, modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp))
+        if (deleted > 0) UndoNotice(if (deleted > 1) "기록 ${deleted}개를 지웠어요" else "기록을 지웠어요", onUndo = vm::undoDelete, modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp))
     }
     if (labelling) {
         LabelDialog(
@@ -258,23 +281,6 @@ fun HistoryScreen(
             onLabel = { name, on -> vm.labelHistory(picked, name, on) },
             onDismiss = { labelling = false; picked = emptySet() },
         )
-    }
-}
-
-/** Shown for a few seconds after deleting. */
-@Composable
-private fun UndoNotice(count: Int, onUndo: () -> Unit, modifier: Modifier) {
-    Row(
-        modifier.fillMaxWidth().background(MaterialTheme.colorScheme.inverseSurface, AppShape).padding(start = 16.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            if (count > 1) "기록 ${count}개를 지웠어요" else "기록을 지웠어요",
-            color = MaterialTheme.colorScheme.inverseOnSurface,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.weight(1f),
-        )
-        QuietButton(onClick = onUndo, color = MaterialTheme.colorScheme.inverseOnSurface) { Text("되돌리기", fontWeight = FontWeight.Bold) }
     }
 }
 
@@ -298,7 +304,7 @@ private fun LimitCard(count: Int, onChoose: (Int) -> Unit) {
 }
 
 @Composable
-private fun Thumb(item: HistoryItem, modifier: Modifier) {
+internal fun Thumb(item: HistoryItem, modifier: Modifier) {
     val bm by produceState<Bitmap?>(null, item) { value = withContext(Dispatchers.IO) { HistoryStore.thumbnail(item.photo) } }
     Box(modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
         bm?.let { Image(it.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }

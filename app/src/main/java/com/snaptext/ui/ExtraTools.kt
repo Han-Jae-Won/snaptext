@@ -193,7 +193,7 @@ private fun QuotesDialog(text: String, onDismiss: () -> Unit) {
         scope.launch {
             val ok = store.quotes.put(*quotes.toTypedArray())
             saving = false
-            toast(context, if (ok) "모음에 넣었어요." else SAVE_FAILED)
+            toast(context, if (ok) "책 문장에 넣었어요. 기록의 도구에 있어요." else SAVE_FAILED)
             if (ok) onDismiss()
         }
     }
@@ -397,7 +397,7 @@ private fun QuizDialog(text: String, onDismiss: () -> Unit) {
         scope.launch {
             val ok = store.decks.put(deck)
             saving = false
-            toast(context, if (ok) "퀴즈 ${cards.size}장을 모음에 넣었어요." else SAVE_FAILED)
+            toast(context, if (ok) "퀴즈 ${cards.size}장을 만들었어요. 기록의 도구에 있어요." else SAVE_FAILED)
             if (ok) onDismiss()
         }
     }

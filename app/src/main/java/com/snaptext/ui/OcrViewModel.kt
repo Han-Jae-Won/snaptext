@@ -89,7 +89,7 @@ sealed interface OcrUiState {
         val wantsHandwriting: ReadMode? = null,
         /** With [reRecognizing]: the handwriting model is reading. */
         val readingHandwriting: Boolean = false,
-        /** Taken with "민감 문서" on: never put into history, and hidden before it is shared. */
+        /** Taken with "기록 안 남기기" on: never put into history, and hidden before it is shared. */
         val private: Boolean = false,
         /** Times this photo from the shutter on; null when it was not just taken. */
         val clock: ShotClock? = null,
@@ -103,7 +103,7 @@ sealed interface OcrUiState {
         val historyId: Long? = null,
         /** [combinedText] holds only the tags, the record the whole text. */
         val tagsOnly: Boolean = false,
-        /** At least one page was taken with "민감 문서" on. */
+        /** At least one page was taken with "기록 안 남기기" on. */
         val private: Boolean = false,
     ) : OcrUiState {
         val pageCount: Int get() = pages.size
@@ -184,7 +184,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
                 if (it.pcServer) {
                     if (!PcServer.start()) {
                         updateSettings { cur -> cur.copy(pcServer = false) }
-                        toast("PC 연결 서버를 시작하지 못했어요.")
+                        toast("컴퓨터 연결 서버를 시작하지 못했어요.")
                     }
                 } else {
                     PcServer.stop()
@@ -208,7 +208,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
     val pcSent: StateFlow<PcSent?> = _pcSent
     fun dismissPcSent() { _pcSent.value = null }
 
-    /** The result screen's "PC로" button: sends by the method picked in settings. */
+    /** The result screen's "컴퓨터로 보내기": sends by the method picked in settings. */
     fun sendToPc(text: String) {
         if (text.isBlank()) return
         val app = getApplication<Application>()
@@ -217,7 +217,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
             PcMethod.BROWSER -> {
                 if (!PcServer.start()) {
                     updateSettings { it.copy(pcServer = false) }
-                    toast("PC 연결 서버를 시작하지 못했어요.")
+                    toast("컴퓨터 연결 서버를 시작하지 못했어요.")
                     return
                 }
                 if (!s.pcServer) updateSettings { it.copy(pcServer = true) }
@@ -235,7 +235,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Shots still being read in the background ("바로 복사" / "앱으로 보내기" / "연속 촬영" modes). */
+    /** Shots still being read in the background ("바로 복사", "바로 보내기" or "여러 장"). */
     private val _pending = MutableStateFlow(0)
     val pending: StateFlow<Int> = _pending
 
@@ -267,6 +267,10 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
     fun finishBatch() {
         val pages = _batchPages.value
         if (pages.isEmpty()) return
+        // What was taken out stays out; its files go with the other private ones.
+        forgetRemoved?.cancel()
+        _removedPages.value?.let { deletePhotos(it.before - pages.toSet()) }
+        _removedPages.value = null
         _batchPages.value = emptyList()
         _batchMode.value = false
         _state.value = OcrUiState.Processing()
@@ -296,22 +300,51 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    /** Pages just taken out, and how it was before; null once they can't be put back any more. */
+    class RemovedPages(val before: List<PdfSourcePage>, val batchMode: Boolean, val count: Int)
+    private val _removedPages = MutableStateFlow<RemovedPages?>(null)
+    val removedPages: StateFlow<RemovedPages?> = _removedPages
+    private var forgetRemoved: Job? = null
+
     /** Takes a page out of the collected ones; its own record stays in history. */
-    fun removeBatchPage(page: PdfSourcePage) {
-        _batchPages.update { it - page }
-        if (page.historyId == null) page.photoFile?.delete()
+    fun removeBatchPage(page: PdfSourcePage) = removePages(listOf(page), stayInBatch = true)
+
+    /** Lets go of all collected pages. Their records stay in history. */
+    fun clearBatch() = removePages(_batchPages.value, stayInBatch = false)
+
+    private fun removePages(pages: List<PdfSourcePage>, stayInBatch: Boolean) {
+        if (pages.isEmpty()) return
+        forgetRemoved?.cancel()
+        // Those of the time before can't be put back any more.
+        _removedPages.value?.let { deletePhotos(it.before - _batchPages.value.toSet()) }
+        _removedPages.value = RemovedPages(_batchPages.value, _batchMode.value, pages.size)
+        _batchPages.update { it - pages.toSet() }
+        if (!stayInBatch) _batchMode.value = false
+        forgetRemoved = viewModelScope.launch {
+            delay(UNDO_MS)
+            val removed = _removedPages.value ?: return@launch
+            _removedPages.value = null
+            deletePhotos(removed.before - _batchPages.value.toSet())
+            forgetPrivate()
+        }
     }
+
+    fun undoRemovePages() {
+        val removed = _removedPages.value ?: return
+        forgetRemoved?.cancel()
+        _removedPages.value = null
+        // Pages added meanwhile come after them.
+        _batchPages.update { now -> removed.before + (now - removed.before.toSet()) }
+        _batchMode.value = removed.batchMode
+    }
+
+    /** The copies of private pages; the other photos belong to history. */
+    private fun deletePhotos(pages: List<PdfSourcePage>) = pages.filter { it.historyId == null }.forEach { it.photoFile?.delete() }
 
     fun moveBatchPage(page: PdfSourcePage, by: Int) = _batchPages.update { list ->
         val from = list.indexOf(page)
         val to = from + by
         if (from < 0 || to !in list.indices) list else list.toMutableList().apply { add(to, removeAt(from)) }
-    }
-
-    fun clearBatch() {
-        _batchPages.value = emptyList()
-        _batchMode.value = false
-        forgetPrivate()
     }
 
     fun onCaptureStarted() {
@@ -675,7 +708,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Deletes the copies of private pages, unless some are still being collected. */
     private fun forgetPrivate() {
-        if (_batchPages.value.isEmpty() && _pending.value == 0) deletePrivate()
+        if (_batchPages.value.isEmpty() && _removedPages.value == null && _pending.value == 0) deletePrivate()
     }
 
     private fun deletePrivate() {
@@ -756,7 +789,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Reads several photos one after the other. While 연속 is on they join the pages collected so far; otherwise
+     * Reads several photos one after the other. While 여러 장 is on they join the pages collected so far; otherwise
      * they end on one result screen, whatever is chosen for single photos.
      */
     fun processUris(uris: List<Uri>) {
@@ -995,7 +1028,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
             refreshHistory()
         }
         if (back.records + back.collected == 0) "새로 불러올 것이 없어요. 이미 모두 있어요."
-        else "불러왔어요 · 기록 ${back.records}개, 모음 ${back.collected}개"
+        else "불러왔어요 · 기록 ${back.records}개, 모아 둔 것 ${back.collected}개"
     }
 
     private fun refreshHistory() {
@@ -1019,7 +1052,5 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         const val MAX_IMPORT_SIDE = 4096
         const val BOARD_SIDE = 2560
         const val WARM_UP_AFTER_MS = 700L
-        /** How long deleted records can be brought back. */
-        const val UNDO_MS = 8_000L
     }
 }

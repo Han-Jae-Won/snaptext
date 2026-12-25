@@ -18,7 +18,6 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.Icon
@@ -40,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.snaptext.HashTags
@@ -73,6 +73,8 @@ internal fun HistoryDetail(
     item: HistoryItem,
     all: List<HistoryItem>,
     vm: OcrViewModel,
+    /** Opened from "도구" to use this right away. */
+    start: Tool? = null,
     onReopen: () -> Unit,
     onClose: () -> Unit,
 ) {
@@ -82,14 +84,33 @@ internal fun HistoryDetail(
     var edited by remember(item.id) { mutableStateOf(false) }
     /** The text as the app last showed it, before anything was typed. */
     var shownText by remember(item.id) { mutableStateOf("") }
+    /** The text as history has it. */
+    var savedText by remember(item.id) { mutableStateOf("") }
     LaunchedEffect(item.id) {
         text = withContext(Dispatchers.IO) { item.text }
         shownText = text
+        savedText = text
     }
-    fun keep(typed: String) = vm.updateHistoryText(item.id, typed)
+    fun keep(typed: String) {
+        savedText = typed
+        vm.updateHistoryText(item.id, typed)
+    }
+    val undo = rememberTextUndo(item.id)
+    /** To be called before a change that "되돌리기" can take back. */
+    fun beforeChange(change: Change) {
+        val (oldText, oldShown, oldSaved) = Triple(text, shownText, savedText)
+        val wasEdited = edited
+        undo.before(change) {
+            text = oldText
+            shownText = oldShown
+            edited = wasEdited
+            if (savedText != oldSaved) keep(oldSaved)
+        }
+    }
     KeepEdits(text, edited, ::keep)
     /** Shows a text made by the app; what was typed before is kept first. */
     fun show(next: String) {
+        if (next != text) beforeChange(Change.REPLACED)
         if (edited && text.isNotBlank()) keep(text)
         edited = false
         text = next
@@ -104,8 +125,16 @@ internal fun HistoryDetail(
         value = null
         value = withContext(Dispatchers.IO) { HistoryStore.thumbnail(photoFile, maxSide = 1600) }
     }
-    var tool by remember { mutableStateOf<HistoryTool?>(null) }
-    var extra by remember { mutableStateOf<Extra?>(null) }
+    var tool by remember { mutableStateOf(HistoryTool.COMPARE.takeIf { start == Tool.COMPARE }) }
+    var extra by remember {
+        mutableStateOf(
+            when (start) {
+                Tool.SIGNATURE -> Extra.SIGNATURE
+                Tool.BOARD -> Extra.BOARD
+                else -> null
+            },
+        )
+    }
     var pages by remember { mutableStateOf<List<PdfSourcePage>?>(null) }
     var chatOpen by remember { mutableStateOf(false) }
     var working by remember { mutableStateOf(false) }
@@ -203,10 +232,12 @@ internal fun HistoryDetail(
                 )
                 // Only the first page of a PDF is kept, and pages read together share one text: reading one again would lose the others.
                 if (item.pages == 1) QuietButton(onClick = onReopen) { Text("다시 읽기") }
+                if (undo.available) QuietButton(onClick = undo::undo) { Text("되돌리기", fontWeight = FontWeight.Bold, maxLines = 1) }
                 val hasText = text.isNotBlank()
                 val ready = photo != null && !working
                 ToolMenu(
                     items = listOf(
+                        ToolItem(Tool.CHAT, hasText) { chatOpen = true },
                         ToolItem(Tool.TRANSLATE, hasText) { tool = HistoryTool.TRANSLATE },
                         ToolItem(Tool.SPEAK, hasText, if (speaker.speaking) "읽기 멈춤" else "소리로 읽기", inFront = speaker.speaking) { speaker.toggle(text) },
                         ToolItem(Tool.TAGS, hasText) {
@@ -218,6 +249,7 @@ internal fun HistoryDetail(
                         ToolItem(Tool.COMPARE, hasText) { tool = HistoryTool.COMPARE },
                         ToolItem(Tool.REDACT, ready) { tool = HistoryTool.REDACT },
                         ToolItem(Tool.PHOTO_TRANSLATION, ready) { tool = HistoryTool.PHOTO_TRANSLATION },
+                        ToolItem(Tool.SEND_PC, hasText) { vm.sendToPc(text) },
                         ToolItem(Tool.TABLE, ready) { photo?.let(::copyTable) },
                         ToolItem(Tool.FILE, hasText && !working) {
                             work(SAVE_FAILED) {
@@ -233,20 +265,22 @@ internal fun HistoryDetail(
             OutlinedTextField(
                 colors = fieldColors(),
                 value = text,
-                onValueChange = { if (it != text) edited = true; text = it },
+                onValueChange = {
+                    if (it != text) {
+                        beforeChange(Change.TYPED)
+                        edited = true
+                        text = it
+                    }
+                },
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 textStyle = ReadingText,
             )
-            RememberWord(shownText, text, edited) { NextSteps(text, item.id, onOpen = { extra = it }) }
+            RememberWord(shownText, text, edited) { NextSteps(text, item.id, onRedact = { tool = HistoryTool.REDACT }, onOpen = { extra = it }) }
             Spacer(Modifier.height(8.dp))
             val canUse = text.isNotBlank()
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PrimaryButton(onClick = { ShareHelper.copyToClipboard(context, text) }, enabled = canUse, modifier = Modifier.weight(1f)) { ButtonLabel("복사") }
                 SecondaryButton(onClick = { ShareHelper.openShareSheet(context, text) }, enabled = canUse, modifier = Modifier.weight(1f)) { ButtonLabel("공유") }
-                SecondaryButton(onClick = { vm.sendToPc(text) }, enabled = canUse, modifier = Modifier.weight(1f)) { ButtonLabel("PC로") }
-                IconButton(onClick = { chatOpen = true }, enabled = canUse) {
-                    Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = "챗봇에게 물어보기")
-                }
             }
         }
     }

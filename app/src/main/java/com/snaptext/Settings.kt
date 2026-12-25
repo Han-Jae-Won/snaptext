@@ -8,10 +8,10 @@ import kotlinx.coroutines.flow.StateFlow
 import java.security.KeyStore
 
 enum class OutputMode(val label: String) {
-    RESULT("결과 보고 고르기"),
+    RESULT("글자 보여 주기"),
     AUTO_COPY("바로 복사"),
-    APP("지정한 앱으로 바로 보내기"),
-    PHOTO_SHARE("사진 바로 공유"),
+    APP("고른 앱으로 바로 보내기"),
+    PHOTO_SHARE("글자 없이 사진만 공유"),
 }
 
 enum class ThemeMode(val label: String) {
@@ -41,6 +41,7 @@ data class Settings(
     val mergeParagraphs: Boolean = true,
     /** "# 태그만": results hold only the hashtags in the photo. */
     val tagsOnly: Boolean = false,
+    /** A first photo was taken, so the hint on the camera is not needed any more. */
     val onboarded: Boolean = false,
     /** How many records to keep besides the pinned ones; 0 keeps them all. Nothing is deleted before the user chose. */
     val historyLimit: Int = 0,
@@ -51,7 +52,7 @@ data class Settings(
     val couponReminder: Boolean = true,
     /** The hour of the day for both reminders. */
     val reminderHour: Int = 9,
-    /** "민감 문서": photos and texts are not kept, and sharing goes through 개인정보 가리기. Stays on until switched off. */
+    /** "기록 안 남기기": photos and texts are not kept, and sharing goes through 개인정보 가리기. Stays on until switched off. */
     val privateMode: Boolean = false,
 ) {
     /** What happens after a photo. A private one is always shown first: nothing is copied or sent on its own. */

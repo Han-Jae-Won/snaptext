@@ -23,16 +23,16 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
-/** How the result screen's "PC로" button sends text to a computer. */
+/** How "컴퓨터로 보내기" sends text to a computer. */
 enum class PcMethod(val label: String, val sub: String) {
-    BROWSER("PC 브라우저로", "같은 Wi-Fi의 PC에서 주소를 열어 두면 바로 나타나요"),
+    BROWSER("컴퓨터 브라우저로", "같은 Wi-Fi의 컴퓨터에서 주소를 열어 두면 바로 나타나요"),
     EMAIL("나에게 메일로", "내 메일 주소로 메일을 열어요"),
     FILE("텍스트 파일로", "Quick Share 등으로 .txt 파일을 보내요"),
 }
 
 /**
- * "PC 브라우저로 받기": a tiny web page served from the phone on the local Wi-Fi. The PC opens
- * http://<phone ip>:<port> and enters the pairing code once; texts sent with the "PC로" button
+ * "컴퓨터 브라우저로 받기": a tiny web page served from the phone on the local Wi-Fi. The PC opens
+ * http://<phone ip>:<port> and enters the pairing code once; texts sent with "컴퓨터로 보내기"
  * appear there. Only devices on the local network may connect, wrong codes lock the page for a
  * while (see [PcGuard]), and the server stops by itself after [IDLE_STOP_MS] without use.
  */
@@ -104,7 +104,7 @@ object PcServer {
         clients.clear()
     }
 
-    /** Puts a text on the PC page (the "PC로" button). */
+    /** Puts a text on the PC page ("컴퓨터로 보내기"). */
     fun send(text: String) {
         lastUseMs = SystemClock.elapsedRealtime()
         PcInbox.push(text)
@@ -188,7 +188,7 @@ button{border:0;border-radius:12px;background:#0e7c6b;color:#fff;padding:7px 14p
 button.done{background:#1a1a1a}input{font-size:22px;letter-spacing:4px;width:200px;text-transform:uppercase;text-align:center;padding:8px;border-radius:12px;border:1px solid #d9d9d6}
 .new{border-color:#1a1a1a}
 </style></head><body>
-<h1>스냅텍스트</h1><div class="sub" id="status">폰에서 "PC로"를 누르면 여기에 바로 나타나요.</div>
+<h1>스냅텍스트</h1><div class="sub" id="status">폰에서 "컴퓨터로 보내기"를 누르면 여기에 바로 나타나요.</div>
 <div id="login" style="display:none" class="card">폰 설정 화면에 보이는 8자리 코드를 넣어 주세요. (예: ABCD-EFGH)<br><br>
 <input id="code" maxlength="12" autocomplete="off" autocapitalize="characters" spellcheck="false"> <button onclick="save()">연결</button></div>
 <div id="list"></div>
@@ -207,7 +207,7 @@ if(!first){setTimeout(()=>c.classList.remove('new'),4000);}}
 async function poll(){try{const r=await fetch('/api/items?after='+last,{headers:{'X-SnapText-Code':code}});
 if(r.status==401){localStorage.removeItem('snaptext-code');document.getElementById('login').style.display='block';document.getElementById('status').textContent='코드를 넣어 주세요.';return;}
 if(r.status==429){document.getElementById('status').textContent='코드가 여러 번 틀려서 잠시 잠겼어요. 조금 뒤에 다시 시도할게요.';setTimeout(poll,10000);return;}
-document.getElementById('login').style.display='none';document.getElementById('status').textContent='연결됨 · 폰에서 "PC로"를 누르면 여기에 나타나요. 복사 버튼을 누르세요.';
+document.getElementById('login').style.display='none';document.getElementById('status').textContent='연결됨 · 폰에서 "컴퓨터로 보내기"를 누르면 여기에 나타나요. 복사 버튼을 누르세요.';
 const items=await r.json();items.reverse().forEach(it=>{add(it);last=Math.max(last,it.id);});first=false;}
 catch(e){document.getElementById('status').textContent='폰을 찾을 수 없어요. 폰에서 스냅텍스트를 켜 두고, 같은 Wi-Fi인지 확인해 주세요.';}
 setTimeout(poll,1000);}
@@ -236,7 +236,7 @@ object PcCode {
     }
 }
 
-/** The "PC로" button's other two ways: a mail to myself, or a .txt file through the share sheet. */
+/** The other two ways of "컴퓨터로 보내기": a mail to myself, or a .txt file through the share sheet. */
 object PcSend {
     fun email(context: Context, text: String, to: String) {
         val subject = "스냅텍스트 " + SimpleDateFormat("M/d HH:mm", Locale.KOREA).format(Date())
@@ -262,7 +262,7 @@ object PcSend {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(
-            Intent.createChooser(intent, "PC로 파일 보내기")
+            Intent.createChooser(intent, "컴퓨터로 파일 보내기")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION),
         )
     }

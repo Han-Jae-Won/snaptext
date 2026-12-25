@@ -6,10 +6,12 @@ import java.time.LocalDate
 sealed interface Suggestion {
     data class Receipt(val guess: ReceiptGuess) : Suggestion
     data class CouponUntil(val guess: CouponGuess) : Suggestion
+    /** A paper with a number that identifies a person: to be covered before it goes anywhere. */
+    data class Personal(val idCard: Boolean) : Suggestion
     data class Card(val contact: SmartAction) : Suggestion
 }
 
-/** Tells receipts, coupons and business cards from other text. When unsure it says nothing: a wrong big button is worse than none. */
+/** Tells receipts, coupons, business cards and papers with an ID number from other text. When unsure it says nothing: a wrong big button is worse than none. */
 object Suggestions {
     private val paid = Regex("합\\s*계|총\\s*(?:금\\s*)?액|결\\s*제\\s*(?:금\\s*)?액|받을\\s*금\\s*액|승\\s*인\\s*금\\s*액|(?i)\\btotal")
     /** Each is something a receipt says and other papers with a sum mostly do not. */
@@ -23,12 +25,20 @@ object Suggestions {
         Regex("(?i)\\bPOS\\b|계산원|캐셔|테이블|주문\\s*번호"),
     )
     private val notReceipt = Regex("견\\s*적|계\\s*약\\s*(?:서|금)|급여|고지서|청구서|제안서|메뉴판|세금\\s*계산서")
+    private val idCard = Regex("(?m)^\\s*(?:주\\s*민\\s*등\\s*록\\s*증|(?:자\\s*동\\s*차\\s*)?운\\s*전\\s*면\\s*허\\s*증|외\\s*국\\s*인\\s*등\\s*록\\s*증)\\s*(?:\\(.*)?$")
     private val coupon = Regex("쿠\\s*폰|교환권|기프티콘|기프트|상품권|이용권|금액권|관람권|(?i)gift\\s*card|coupon|voucher")
     private val until = Regex("유효\\s*기[간한]|사용\\s*기[간한]|교환\\s*기[간한]|만료|까지|(?i)expir|valid")
 
     fun of(text: String, today: LocalDate = LocalDate.now()): Suggestion? {
         if (text.isBlank() || text.length > MAX_LENGTH) return null
-        return receipt(text, today) ?: coupon(text, today) ?: card(text, today)
+        return personal(text) ?: receipt(text, today) ?: coupon(text, today) ?: card(text, today)
+    }
+
+    private fun personal(text: String): Suggestion? {
+        // Articles name these cards too; a card itself is short.
+        val card = idCard.containsMatchIn(text) && lines(text) <= CARD_LINES && text.length <= CARD_LENGTH && text.any(Char::isDigit)
+        if (!card && PersonalInfo.find(text).none { it.kind == PersonalInfo.Kind.ID }) return null
+        return Suggestion.Personal(card)
     }
 
     private fun receipt(text: String, today: LocalDate): Suggestion? {

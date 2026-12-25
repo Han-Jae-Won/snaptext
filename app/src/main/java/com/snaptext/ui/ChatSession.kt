@@ -143,10 +143,17 @@ class ChatSession(context: Context, private val historyId: Long?, private val sc
         status = null
     }
 
-    fun clear() {
+    /** Deletes the talk and returns the way to bring it back, in front of whatever was said since. */
+    fun clear(): suspend () -> Boolean {
         stop()
+        val old = messages.toList()
         messages.clear()
         save()
+        return {
+            messages.addAll(0, old)
+            save()
+            true
+        }
     }
 
     private fun info(text: String) = add(ChatMessage(false, text))

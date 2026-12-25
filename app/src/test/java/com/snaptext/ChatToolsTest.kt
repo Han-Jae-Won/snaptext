@@ -61,7 +61,7 @@ class ChatToolsTest {
         assertTrue((ChatTools.parse("PDF로 어떻게 저장해요?") as ChatIntent.Help).answer.contains("파일로 저장"))
         assertTrue((ChatTools.parse("PDF 글자는 어떻게 뽑아요?") as ChatIntent.Help).answer.contains("PDF · 파일"))
         assertTrue((ChatTools.parse("이 문장을 파일로 저장하는 방법은?") as ChatIntent.Help).answer.contains("폴더"))
-        assertTrue((ChatTools.parse("기록은 어디서 봐요?") as ChatIntent.Help).answer.contains("시계"))
+        assertTrue((ChatTools.parse("기록은 어디서 봐요?") as ChatIntent.Help).answer.contains("오른쪽 아래"))
         assertTrue(ChatTools.parse("뭐 할 수 있어?") is ChatIntent.Help)
         assertNull(ChatHelp.answer("전화번호가 어떻게 되나요?"))
         assertNull(ChatHelp.answer("표로 정리해줘"))

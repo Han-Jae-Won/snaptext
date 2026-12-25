@@ -53,6 +53,21 @@ class SuggestionsTest {
     }
 
     @Test
+    fun paperWithAnIdNumber() {
+        assertEquals(Suggestion.Personal(idCard = true), of("주민등록증\n홍길동(洪吉童)\n900101-1234567\n서울특별시 강남구 테헤란로 123\n2020.1.2.\n서울특별시 강남구청장"))
+        assertEquals("number misread", Suggestion.Personal(idCard = true), of("자동차운전면허증\n11-90-123456-78\n홍길동\n서울특별시 강남구"))
+        val contract = "근로계약서\n" + (1..20).joinToString("\n") { "제${it}조 근로자는 회사의 규칙을 지킨다" } + "\n홍길동 900101-1234567"
+        assertEquals(Suggestion.Personal(idCard = false), of(contract))
+    }
+
+    @Test
+    fun aPaperAboutIdCardsIsNotOne() {
+        assertNull(of("준비물\n1. 주민등록증 또는 운전면허증\n2. 사진 2장"))
+        assertNull(of("주민등록증을 새로 만들려면 주민센터에 가세요."))
+        assertNull(of("운전면허증 갱신 기간이 다가왔어요. 가까운 면허시험장이나 경찰서에서 새로 받으세요."))
+    }
+
+    @Test
     fun otherPapersGetNoBigButton() {
         assertNull(of(""))
         assertNull(of("오늘 회의는 3시에 해요. 자료를 준비해 주세요."))

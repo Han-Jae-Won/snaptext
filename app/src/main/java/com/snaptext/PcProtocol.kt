@@ -8,7 +8,7 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 
 /*
- * The parts of "PC 브라우저로 받기" that don't need Android: the pairing code, the guard against
+ * The parts of "컴퓨터 브라우저로 받기" that don't need Android: the pairing code, the guard against
  * guessing it, the request checks and the routing. Kept apart from PcLink.kt so they run in plain
  * JVM unit tests.
  */
