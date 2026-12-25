@@ -14,12 +14,12 @@ val buildTime = if (buildNumber == 0) "" else ZonedDateTime.now(ZoneId.of("Asia/
 
 android {
     namespace = "com.snaptext"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.snaptext"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         versionCode = maxOf(buildNumber, 1)
         versionName = "0.1.0"
         buildConfigField("int", "NUMBER", "$buildNumber")

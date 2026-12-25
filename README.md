@@ -73,7 +73,7 @@ Kotlin, Jetpack Compose, CameraX로 만들었어요. 코드는 `app/src/main/jav
 
 ## 로컬 빌드
 
-JDK 17과 Android SDK 35가 필요해요.
+JDK 17과 Android SDK 36가 필요해요.
 
 ```bash
 ./gradlew testDebugUnitTest   # 자동 테스트
