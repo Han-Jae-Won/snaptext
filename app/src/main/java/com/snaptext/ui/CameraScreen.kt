@@ -292,8 +292,7 @@ private fun CameraContent(
     // The first photo says enough: the hint on the camera does not come back after it.
     val started = pending > 0 || state !is OcrUiState.Idle
     LaunchedEffect(started) {
-        // 또박이 waits until tomorrow: enough is new on the first day.
-        if (started && !settings.onboarded) vm.updateSettings { it.copy(onboarded = true, tipDay = LocalDate.now().toString()) }
+        if (started && !settings.onboarded) vm.updateSettings { it.copy(onboarded = true) }
     }
 
     LaunchedEffect(liveScanActive) {
@@ -499,16 +498,17 @@ private fun CameraContent(
     }
 
     // 또박이 comes once a day, a moment after the camera is there, and leaves as soon as a photo is taken or
-    // another screen opens. Gone within two seconds, it was hardly read, so it comes back the next time.
+    // another screen opens. Gone within five seconds, it was hardly read, so it comes back, up to three times.
     var today by remember { mutableStateOf(LocalDate.now()) }
     LifecycleResumeEffect(Unit) {
         today = LocalDate.now()
         onPauseOrDispose {}
     }
     var tip by remember { mutableStateOf<DailyTip?>(null) }
+    var tipTries by remember { mutableIntStateOf(0) }
     var tipGreets by remember { mutableStateOf(false) }
     fun tipTold(told: DailyTip) = vm.updateSettings { it.copy(tipDay = today.toString(), lastTip = told.name) }
-    val tipWelcome = cameraVisible && settings.onboarded && settings.dailyTip && !settings.privateMode && !batchMode && pending == 0
+    val tipWelcome = cameraVisible && settings.onboarded && settings.dailyTip && batchPages.isEmpty() && pending == 0
     LaunchedEffect(tipWelcome, today) {
         if (!tipWelcome) {
             tip = null
@@ -518,8 +518,12 @@ private fun CameraContent(
             val next = DailyTip.next(last, ToolUse.get(context).counts.value.keys)
             tipGreets = settings.lastTip == null
             tip = next
-            kotlinx.coroutines.delay(2000)
-            if (tip == next) tipTold(next)
+            tipTries++
+            if (tipTries < 3) kotlinx.coroutines.delay(5000)
+            if (tip == next) {
+                tipTold(next)
+                tipTries = 0
+            }
         }
     }
 
@@ -698,7 +702,7 @@ private fun CameraContent(
                         told,
                         Modifier.padding(start = 12.dp, end = Space.edge),
                         greeting = DailyTip.HELLO.takeIf { tipGreets },
-                        onClose = { tip = null; tipTold(told) },
+                        onClose = { tip = null; tipTries = 0; tipTold(told) },
                     )
                 }
                 // Photos of "여러 장" so far, or the way back for those just taken out.
