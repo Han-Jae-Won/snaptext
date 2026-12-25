@@ -113,7 +113,7 @@ class SettingsRepository private constructor(context: Context) {
         reminderHour = prefs.getInt("reminderHour", 9),
         privateMode = prefs.getBoolean("privateMode", false),
         dailyTip = prefs.getBoolean("dailyTip", true),
-        tipDay = prefs.getString("tipDay", null),
+        tipDay = prefs.getString("tipDate", null),
         lastTip = prefs.getString("lastTip", null),
     )
 
@@ -145,7 +145,8 @@ class SettingsRepository private constructor(context: Context) {
             .putInt("reminderHour", s.reminderHour)
             .putBoolean("privateMode", s.privateMode)
             .putBoolean("dailyTip", s.dailyTip)
-            .putString("tipDay", s.tipDay)
+            // Not "tipDay": the first version counted days on which 또박이 was hardly seen.
+            .putString("tipDate", s.tipDay)
             .putString("lastTip", s.lastTip)
             .apply()
         _settings.value = s

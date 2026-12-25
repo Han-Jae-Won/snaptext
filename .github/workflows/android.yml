@@ -96,5 +96,5 @@ jobs:
         run: |
           gh release delete latest-debug --yes --cleanup-tag || true
           gh release create latest-debug snaptext-debug.apk \
-            --prerelease --title "최신 테스트 빌드 (${GITHUB_SHA::7})" \
-            --notes "main 브랜치 ${GITHUB_SHA::7} 커밋에서 자동으로 만든 테스트용 APK입니다."
+            --prerelease --title "최신 테스트 빌드 ${GITHUB_RUN_NUMBER} (${GITHUB_SHA::7})" \
+            --notes "main 브랜치 ${GITHUB_SHA::7} 커밋에서 자동으로 만든 테스트용 APK입니다. 설치한 앱의 설정 맨 아래에 \"빌드 ${GITHUB_RUN_NUMBER}\"이 보이면 이 버전입니다."
