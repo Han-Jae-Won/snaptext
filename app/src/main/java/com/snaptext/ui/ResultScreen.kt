@@ -1,8 +1,5 @@
 package com.snaptext.ui
 
-import android.net.Uri
-import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -27,27 +24,29 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import android.graphics.Bitmap
+import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloseFullscreen
 import androidx.compose.material.icons.outlined.Crop
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Draw
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.OpenInFull
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,6 +74,7 @@ import com.snaptext.ui.theme.OnCamera
 import com.snaptext.ui.theme.PrimaryButton
 import com.snaptext.ui.theme.Progress
 import com.snaptext.ui.theme.QuietButton
+import com.snaptext.ui.theme.QuietMenu
 import com.snaptext.ui.theme.ReadingText
 import com.snaptext.ui.theme.ScreenSurface
 import com.snaptext.ui.theme.ScreenTitle
@@ -82,29 +82,22 @@ import com.snaptext.ui.theme.SecondaryButton
 import com.snaptext.ui.theme.Space
 import com.snaptext.ui.theme.appTween
 import com.snaptext.ui.theme.fieldColors
-import com.snaptext.ui.theme.quietRadioColors
-import com.snaptext.CreateLocalDocument
 import com.snaptext.HandwritingModel
 import com.snaptext.HashTags
 import com.snaptext.HistoryItem
 import com.snaptext.HistoryStore
-import com.snaptext.PersonalInfo
-import com.snaptext.LocalDocuments
 import com.snaptext.PdfContentMode
-import com.snaptext.PdfExporter
 import com.snaptext.PdfScanText
 import com.snaptext.PdfSourcePage
 import com.snaptext.ShareHelper
 import com.snaptext.Tool
+import com.snaptext.ocr.CopyTextFormat
 import com.snaptext.ocr.HandwritingChoice
 import com.snaptext.ocr.OcrLanguage
 import com.snaptext.ocr.Pt
 import com.snaptext.ocr.ReadMode
 import com.snaptext.ocr.joinLines
 import com.snaptext.ocr.joinLinesAsTable
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.min
 
@@ -117,6 +110,7 @@ fun ResultScreen(
     s: OcrUiState.Done,
     initialMergeParagraphs: Boolean,
     onRetake: () -> Unit,
+    onPickFromGallery: () -> Unit = {},
     onReRecognize: (language: OcrLanguage, tagsOnly: Boolean, mode: ReadMode) -> Unit,
     onUseOriginal: () -> Unit = {},
     handwritingModel: HandwritingModel.State = HandwritingModel.State.Missing,
@@ -131,6 +125,8 @@ fun ResultScreen(
     onReadBoard: suspend (Rect?) -> BoardReading = { BoardReading("") },
     /** The text was copied, shared or sent to a PC. */
     onSent: () -> Unit = {},
+    /** Replaces the record in history with the redacted photo and masked text. */
+    onKeepRedactedOnly: ((Bitmap, String) -> Unit)? = null,
     /** What "바뀐 곳 찾기" can compare this with. */
     records: List<HistoryItem> = emptyList(),
 ) {
@@ -158,6 +154,9 @@ fun ResultScreen(
     val hardToRead = remember(r) { HandwritingChoice.isHardToRead(r) }
     var showGuess by remember(r) { mutableStateOf(false) }
     var photoLarge by remember { mutableStateOf(false) }
+    var showPhotoOnly by remember(r) { mutableStateOf(false) }
+    var straightenConfirmed by remember(s.original) { mutableStateOf(false) }
+    var showCopyMenu by remember { mutableStateOf(false) }
     var showSaveDialog by remember { mutableStateOf(false) }
     var showTranslate by remember { mutableStateOf(false) }
     var showAmounts by remember { mutableStateOf(false) }
@@ -349,8 +348,16 @@ fun ResultScreen(
         addAll(extraItems(hasPhoto = free, hasText = free && canUse) { extra = it })
     }
 
-    // The photo stays small so the text has the room; it grows while a part of it is being picked.
-    val photoWeight by animateFloatAsState(if (photoLarge || crop != null) 1.1f else 0.5f, appTween(), label = "photo")
+    // The photo stays small so the text has the room; it grows while a part of it is being picked or toggled.
+    val photoWeight by animateFloatAsState(
+        when {
+            showPhotoOnly -> 6f
+            photoLarge || crop != null -> 1.1f
+            else -> 0.5f
+        },
+        appTween(),
+        label = "photo",
+    )
     ScreenSurface(Modifier.imePadding().then(if (chatOpen) Modifier.aboveChat() else Modifier)) {
         Box(
             Modifier.fillMaxWidth().weight(photoWeight)
@@ -507,10 +514,39 @@ fun ResultScreen(
                     ) { Text("인쇄로 다시 읽기") }
                 }
             }
-            // One switch for the photo; everything else is under "더 하기".
+            // Adobe Scan-style non-blocking confirmation bar when perspective/boundary correction ran.
+            if (s.original != null && !straightenConfirmed) {
+                AppCard(Modifier.padding(bottom = 6.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "문서 경계·기울기를 보정했어요",
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        QuietButton(onClick = onUseOriginal, enabled = !s.reRecognizing) { Text("원본으로") }
+                        QuietButton(onClick = { straightenConfirmed = true }) { Text("확정", fontWeight = FontWeight.Bold) }
+                    }
+                }
+            }
+            // Switches for the photo and view mode; everything else is under "더 하기".
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (pieces.isNotEmpty()) {
+                    ChoiceChip(
+                        selected = showPhotoOnly,
+                        onClick = { showPhotoOnly = !showPhotoOnly },
+                        label = { Text(if (showPhotoOnly) "글 보기" else "원본 보기") },
+                        leadingIcon = {
+                            Icon(
+                                if (showPhotoOnly) Icons.Outlined.Description else Icons.Outlined.Image,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                    )
+                    if (pieces.isNotEmpty() && !showPhotoOnly) {
                         ChoiceChip(
                             selected = crop != null,
                             onClick = { if (crop == null) startCrop() else stopCrop() },
@@ -518,7 +554,7 @@ fun ResultScreen(
                             leadingIcon = { Icon(if (crop != null) Icons.Outlined.Check else Icons.Outlined.Crop, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         )
                     }
-                    if (pieces.isNotEmpty() && tagsOnly) {
+                    if (pieces.isNotEmpty() && tagsOnly && !showPhotoOnly) {
                         ChoiceChip(
                             selected = true,
                             onClick = { showTags(false) },
@@ -535,44 +571,101 @@ fun ResultScreen(
                 )
             }
 
-            if (pieces.isEmpty()) {
-                Text(
-                    "읽은 글자가 없어요. 조금 더 가까이, 밝은 곳에서 찍어 보세요.",
-                    style = MaterialTheme.typography.bodyLarge,
-                    modifier = Modifier.weight(1f).padding(vertical = 12.dp),
-                )
-            } else if (hardToRead && !showGuess) {
-                HardToRead(onShow = { showGuess = true }, modifier = Modifier.weight(1f))
-            } else {
-                OutlinedTextField(
-                    colors = fieldColors(),
-                    value = text,
-                    onValueChange = {
-                        if (it != text) {
-                            beforeChange(Change.TYPED)
-                            edited = true
-                            text = it
+            if (!showPhotoOnly) {
+                if (pieces.isEmpty()) {
+                    Column(Modifier.weight(1f).padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(
+                            "읽은 글자가 없어요. 조금 더 가까이, 밝은 곳에서 찍거나 다른 사진을 골라 보세요.",
+                            style = MaterialTheme.typography.bodyLarge,
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PrimaryButton(onClick = onRetake, modifier = Modifier.weight(1f)) { ButtonLabel("다시 촬영하기") }
+                            SecondaryButton(onClick = onPickFromGallery, modifier = Modifier.weight(1f)) { ButtonLabel("갤러리에서 다른 사진 고르기") }
                         }
-                    },
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                    textStyle = ReadingText,
-                    placeholder = if (tagsOnly) {
-                        { Text("# 태그를 찾지 못했어요. 위의 \"# 태그만\"을 누르면 전체 글이 나와요.") }
-                    } else null,
-                )
-                // One card at a time. A private document gets no offer to keep it somewhere.
-                RememberWord(shownText, text, edited) {
-                    if (tagsOnly) SmartActionChips(text) else NextSteps(text, s.historyId, s.private, onRedact = { showRedact = true }, onOpen = { extra = it })
+                    }
+                } else if (hardToRead && !showGuess) {
+                    HardToRead(onShow = { showGuess = true }, modifier = Modifier.weight(1f))
+                } else {
+                    if (!tagsOnly && text.trim().length in 1..4) {
+                        AppCard(Modifier.padding(vertical = 4.dp)) {
+                            Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("읽은 글자가 아주 적어요. 다시 찍거나 다른 사진을 골라 보세요.", style = MaterialTheme.typography.bodyMedium)
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    SecondaryButton(onClick = onRetake, modifier = Modifier.weight(1f)) { Text("다시 촬영하기") }
+                                    SecondaryButton(onClick = onPickFromGallery, modifier = Modifier.weight(1f)) { Text("갤러리 사진 고르기") }
+                                }
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        colors = fieldColors(),
+                        value = text,
+                        onValueChange = {
+                            if (it != text) {
+                                beforeChange(Change.TYPED)
+                                edited = true
+                                text = it
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                        textStyle = ReadingText,
+                        placeholder = if (tagsOnly) {
+                            { Text("# 태그를 찾지 못했어요. 위의 \"# 태그만\"을 누르면 전체 글이 나와요.") }
+                        } else null,
+                    )
+                    // One card at a time. A private document gets no offer to keep it somewhere.
+                    RememberWord(shownText, text, edited) {
+                        if (tagsOnly) SmartActionChips(text) else NextSteps(text, s.historyId, s.private, onRedact = { showRedact = true }, onOpen = { extra = it })
+                    }
                 }
             }
             Spacer(Modifier.height(8.dp))
-            // The same three in the same place, whatever was read.
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PrimaryButton(
-                    onClick = { textUsed(text); ShareHelper.copyToClipboard(context, text); sent() },
-                    enabled = canUse,
-                    modifier = Modifier.weight(1f),
-                ) { ButtonLabel("복사") }
+            // The same three in the same place, whatever was read (keeps 2-tap 촬영 → 공유 flow).
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1.2f)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        PrimaryButton(
+                            onClick = {
+                                textUsed(text)
+                                ShareHelper.copyToClipboard(context, CopyTextFormat.format(text, singleLine = false))
+                                sent()
+                            },
+                            enabled = canUse,
+                            modifier = Modifier.weight(1f),
+                        ) { ButtonLabel("복사") }
+                        IconButton(onClick = { showCopyMenu = true }, enabled = canUse, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Outlined.ArrowDropDown, contentDescription = "복사 방식 고르기")
+                        }
+                    }
+                    QuietMenu(expanded = showCopyMenu, onDismissRequest = { showCopyMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text(CopyTextFormat.Mode.KEEP_LINE_BREAKS.label) },
+                            onClick = {
+                                showCopyMenu = false
+                                textUsed(text)
+                                ShareHelper.copyToClipboard(
+                                    context,
+                                    CopyTextFormat.format(text, singleLine = false),
+                                    "줄바꿈 그대로 복사했어요.",
+                                )
+                                sent()
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(CopyTextFormat.Mode.SINGLE_LINE.label) },
+                            onClick = {
+                                showCopyMenu = false
+                                textUsed(text)
+                                ShareHelper.copyToClipboard(
+                                    context,
+                                    CopyTextFormat.format(text, singleLine = true),
+                                    "한 줄로 합쳐 복사했어요.",
+                                )
+                                sent()
+                            },
+                        )
+                    }
+                }
                 SecondaryButton(
                     onClick = {
                         if (s.private) {
@@ -586,7 +679,7 @@ fun ResultScreen(
                     enabled = canUse,
                     modifier = Modifier.weight(1f),
                 ) { ButtonLabel("공유") }
-                SecondaryButton(onClick = onRetake, modifier = Modifier.weight(1.4f)) { ButtonLabel("다시 찍기") }
+                SecondaryButton(onClick = onRetake, modifier = Modifier.weight(1.1f)) { ButtonLabel("다시 찍기") }
             }
         }
     }
@@ -644,6 +737,13 @@ fun ResultScreen(
             photo = s.photo,
             text = if (hardToRead && !showGuess) "" else text,
             readPieces = { pieces },
+            historyId = s.historyId,
+            onKeepOnlyRedacted = onKeepRedactedOnly?.let { replace ->
+                { redacted, maskedText ->
+                    replace(redacted, maskedText)
+                    show(maskedText)
+                }
+            },
             onClose = { showRedact = false },
         )
     }
@@ -746,44 +846,6 @@ private fun PrivateNote() {
     }
 }
 
-/** Several pages have no single photo to cover, so only the text is hidden before it is shared. */
-@Composable
-private fun ShareHiddenDialog(text: String, onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    val found = remember(text) { PersonalInfo.find(text) }
-    val hidden = remember(text) { PersonalInfo.masked(text) }
-    fun share(what: String) {
-        ShareHelper.openShareSheet(context, what)
-        onDismiss()
-    }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("개인정보를 가리고 공유할까요?") },
-        text = {
-            Column {
-                Text(
-                    if (found.isEmpty()) "찾은 개인정보가 없어요. 이름과 주소는 찾지 못하니 직접 확인하세요."
-                    else found.groupBy { it.kind }.entries.joinToString(", ") { (kind, all) -> "${kind.label} ${all.size}개" } + "를 *로 바꿨어요. 빠진 곳이 없는지 확인하세요.",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Text(
-                    hidden,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 12.dp).heightIn(max = 280.dp).verticalScroll(rememberScrollState()),
-                )
-            }
-        },
-        confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (found.isNotEmpty()) SecondaryButton(onClick = { share(text) }) { Text("그대로 공유") }
-                PrimaryButton(onClick = { share(hidden) }) { Text(if (found.isEmpty()) "공유" else "가리고 공유") }
-            }
-        },
-        dismissButton = { QuietButton(onClick = onDismiss) { Text("취소") } },
-    )
-}
-
 /** Displays merged text from multi-page batch capture or a PDF, to copy, share or save. */
 @Composable
 fun BatchResultScreen(
@@ -856,125 +918,6 @@ fun BatchResultScreen(
         )
     }
     if (showHidden) ShareHiddenDialog(text, onDismiss = { showHidden = false })
-}
-
-/** Saves the result as a text file or a PDF into a folder the user picks, or shares that file. */
-@Composable
-internal fun SaveDialog(
-    pages: List<PdfSourcePage>,
-    editedText: String,
-    textEdited: Boolean,
-    initialMode: PdfContentMode? = PdfContentMode.PHOTO_AND_TEXT,
-    onAwaitSave: suspend () -> Unit = {},
-    /** Off for a private document: what is shared goes through 개인정보 가리기. */
-    canShare: Boolean = true,
-    onDismiss: () -> Unit,
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val hasPhotos = remember(pages) { pages.any { it.photoFile != null } }
-    var fileName by remember { mutableStateOf(PdfExporter.defaultBaseName()) }
-    // Null is a plain text file.
-    var mode by remember { mutableStateOf(if (hasPhotos || initialMode == null) initialMode else PdfContentMode.TEXT_ONLY) }
-    var exporting by remember { mutableStateOf(false) }
-
-    fun saveTo(uri: Uri?) {
-        if (uri == null || exporting) return
-        exporting = true
-        scope.launch {
-            onAwaitSave()
-            val savedName = withContext(Dispatchers.IO) {
-                LocalDocuments.write(context, uri) { out -> PdfExporter.write(out, pages, editedText, textEdited, mode) }
-            }
-            exporting = false
-            if (savedName != null) {
-                Toast.makeText(context, "저장했어요 · $savedName", Toast.LENGTH_LONG).show()
-                onDismiss()
-            } else {
-                Toast.makeText(context, "저장하지 못했어요.", Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
-    val pickPdf = rememberLauncherForActivityResult(CreateLocalDocument("application/pdf")) { saveTo(it) }
-    val pickText = rememberLauncherForActivityResult(CreateLocalDocument("text/plain")) { saveTo(it) }
-    fun safeName() = PdfExporter.sanitizeFileName(fileName, extension = if (mode == null) "txt" else "pdf")
-
-    fun doShare() {
-        if (exporting) return
-        exporting = true
-        scope.launch {
-            onAwaitSave()
-            val file = withContext(Dispatchers.IO) {
-                PdfExporter.createShareable(context, safeName(), pages, editedText, textEdited, mode)
-            }
-            exporting = false
-            if (file != null) {
-                onDismiss()
-                PdfExporter.share(context, file)
-            } else {
-                Toast.makeText(context, "파일을 만들지 못했어요.", Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
-
-    AlertDialog(
-        onDismissRequest = { if (!exporting) onDismiss() },
-        title = { Text("파일로 저장") },
-        text = {
-            Column {
-                OutlinedTextField(
-                    colors = fieldColors(),
-                    value = fileName,
-                    onValueChange = { fileName = it },
-                    label = { Text("파일 이름") },
-                    suffix = { Text(if (mode == null) ".txt" else ".pdf") },
-                    singleLine = true,
-                    enabled = !exporting,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(12.dp))
-                val modes = listOf(null) + if (hasPhotos) PdfContentMode.entries else listOf(PdfContentMode.TEXT_ONLY)
-                modes.forEach { option ->
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .clickable(enabled = !exporting) { mode = option }
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(
-                            colors = quietRadioColors(),
-                            selected = mode == option,
-                            onClick = { if (!exporting) mode = option },
-                        )
-                        Column {
-                            Text(if (option == null) "텍스트 파일" else "PDF · ${option.label}")
-                            Text(option?.description ?: "글자만 담긴 가벼운 파일로 저장", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-                if (exporting) {
-                    Spacer(Modifier.height(8.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Progress()
-                        Spacer(Modifier.width(8.dp))
-                        Text("파일 만드는 중…", style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (canShare) SecondaryButton(onClick = { doShare() }, enabled = !exporting) { Text("공유") }
-                PrimaryButton(
-                    onClick = { (if (mode == null) pickText else pickPdf).launch(safeName()) },
-                    enabled = !exporting,
-                ) { Text("저장") }
-            }
-        },
-        dismissButton = {
-            QuietButton(onClick = onDismiss, enabled = !exporting) { Text("취소") }
-        },
-    )
 }
 
 /** The selection frame: everything outside dimmed, with handles on corners and edges. */

@@ -20,6 +20,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -138,6 +139,7 @@ internal fun HistoryDetail(
     var pages by remember { mutableStateOf<List<PdfSourcePage>?>(null) }
     var chatOpen by remember { mutableStateOf(false) }
     var working by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
     val chat = rememberChatSession(item.id)
     val speaker = rememberSpeaker()
 
@@ -193,7 +195,7 @@ internal fun HistoryDetail(
                     tint = if (item.pinned) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            QuietButton(onClick = { vm.deleteHistory(setOf(item.id)); onClose() }) { Text("삭제") }
+            QuietButton(onClick = { confirmDelete = true }) { Text("삭제") }
         }
         Box(
             Modifier.fillMaxWidth().weight(0.5f).padding(horizontal = Space.edge)
@@ -303,10 +305,42 @@ internal fun HistoryDetail(
                 onDismiss = close,
             )
         }
-        HistoryTool.REDACT -> photo?.let { RedactScreen(it, text, readPieces = { vm.readPieces(it, item.handwriting) }, onClose = close) }
+        HistoryTool.REDACT -> photo?.let {
+            RedactScreen(
+                photo = it,
+                text = text,
+                readPieces = { vm.readPieces(it, item.handwriting) },
+                historyId = item.id,
+                onKeepOnlyRedacted = { redacted, maskedText ->
+                    vm.replaceHistoryWithRedacted(item.id, redacted, maskedText)
+                    text = maskedText
+                    shownText = maskedText
+                    savedText = maskedText
+                    edited = false
+                },
+                onClose = close,
+            )
+        }
         HistoryTool.PHOTO_TRANSLATION -> photo?.let { PhotoTranslateScreen(it, readPieces = { vm.readPieces(it, item.handwriting) }, onClose = close) }
         HistoryTool.LABELS -> LabelDialog(listOf(item), all, onLabel = { label, on -> vm.labelHistory(setOf(item.id), label, on) }, onDismiss = close)
         null -> Unit
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("이 기록을 삭제할까요?") },
+            text = { Text("사진과 읽은 글, 대화가 함께 지워지며 삭제하면 되돌릴 수 없어요.") },
+            confirmButton = {
+                PrimaryButton(
+                    onClick = {
+                        confirmDelete = false
+                        vm.deleteHistory(setOf(item.id))
+                        onClose()
+                    },
+                ) { Text("삭제") }
+            },
+            dismissButton = { QuietButton(onClick = { confirmDelete = false }) { Text("취소") } },
+        )
     }
     val open = extra
     val shot = photo

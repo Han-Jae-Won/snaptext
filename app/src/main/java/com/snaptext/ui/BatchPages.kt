@@ -88,10 +88,10 @@ fun BatchPagesScreen(
                             Text(page.text, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                         IconButton(onClick = { onMove(page, -1) }, enabled = i > 0, modifier = Modifier.size(40.dp)) {
-                            Icon(Icons.Outlined.KeyboardArrowUp, contentDescription = "앞으로 옮기기")
+                            Icon(Icons.Outlined.KeyboardArrowUp, contentDescription = "위로 옮기기")
                         }
                         IconButton(onClick = { onMove(page, 1) }, enabled = i < pages.lastIndex, modifier = Modifier.size(40.dp)) {
-                            Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = "뒤로 옮기기")
+                            Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = "아래로 옮기기")
                         }
                         IconButton(onClick = { onRemove(page) }, modifier = Modifier.size(40.dp)) {
                             Icon(Icons.Outlined.Close, contentDescription = "${i + 1}번째 빼기", modifier = Modifier.size(20.dp))

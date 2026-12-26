@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -71,7 +72,14 @@ import kotlin.math.min
  * box to uncover it, drag to cover more. [readPieces] gives the lines on the photo and may take a while.
  */
 @Composable
-fun RedactScreen(photo: Bitmap, text: String, readPieces: suspend () -> List<OcrPiece>, onClose: () -> Unit) {
+fun RedactScreen(
+    photo: Bitmap,
+    text: String,
+    readPieces: suspend () -> List<OcrPiece>,
+    historyId: Long? = null,
+    onKeepOnlyRedacted: ((Bitmap, String) -> Unit)? = null,
+    onClose: () -> Unit,
+) {
     BackHandler(onBack = onClose)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -86,6 +94,7 @@ fun RedactScreen(photo: Bitmap, text: String, readPieces: suspend () -> List<Ocr
     var drawing by remember { mutableStateOf<Rect?>(null) }
     var view by remember { mutableStateOf(IntSize.Zero) }
     var working by remember { mutableStateOf(false) }
+    var confirmReplace by remember { mutableStateOf(false) }
 
     LaunchedEffect(photo) {
         spots = try {
@@ -250,6 +259,34 @@ fun RedactScreen(photo: Bitmap, text: String, readPieces: suspend () -> List<Ocr
                 modifier = Modifier.weight(1f),
             ) { Text("글 복사") }
         }
+        if (historyId != null && onKeepOnlyRedacted != null) {
+            QuietButton(
+                onClick = { confirmReplace = true },
+                enabled = ready,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = Space.edge, vertical = 2.dp),
+            ) { Text("가린 문서만 남기고 원본 지우기") }
+        }
+    }
+
+    if (confirmReplace && onKeepOnlyRedacted != null) {
+        AlertDialog(
+            onDismissRequest = { confirmReplace = false },
+            title = { Text("원본 사진을 지울까요?") },
+            text = { Text("최근 기록의 원본 사진과 글을 지우고, 가린 사진과 글만 남겨요. 지운 원본은 되돌릴 수 없어요.") },
+            confirmButton = {
+                PrimaryButton(
+                    onClick = {
+                        confirmReplace = false
+                        use { picture ->
+                            onKeepOnlyRedacted(picture, hiddenText)
+                            toast(context, "가린 문서만 남기고 원본을 지웠어요.")
+                            onClose()
+                        }
+                    },
+                ) { Text("원본 지우고 남기기") }
+            },
+            dismissButton = { QuietButton(onClick = { confirmReplace = false }) { Text("취소") } },
+        )
     }
 }
 

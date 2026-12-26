@@ -42,6 +42,43 @@ class PdfScanText(val width: Int, val height: Int, val lines: List<Pair<TextBox,
         fun of(result: OcrResult): PdfScanText? =
             if (result.imageWidth <= 0 || result.imageHeight <= 0) null
             else PdfScanText(result.imageWidth, result.imageHeight, result.pieces.map { it.box to it.text })
+
+        /**
+         * Returns a searchable layer reflecting [editedText].
+         * If line count matches the OCR lines, keeps each original bounding box;
+         * otherwise distributes the edited lines evenly across the page area.
+         */
+        fun withEdits(scan: PdfScanText, editedText: String): PdfScanText {
+            val editedLines = editedText.lines().map { it.trimEnd() }.filter { it.isNotBlank() }
+            if (editedLines.isEmpty()) return scan
+            if (editedLines.size == scan.lines.size) {
+                return PdfScanText(
+                    scan.width,
+                    scan.height,
+                    scan.lines.mapIndexed { i, (box, _) -> box to editedLines[i] },
+                )
+            }
+            val left = scan.lines.minOfOrNull { it.first.minX } ?: (scan.width * 0.05f)
+            val right = scan.lines.maxOfOrNull { it.first.maxX } ?: (scan.width * 0.95f)
+            val top = scan.lines.minOfOrNull { it.first.minY } ?: (scan.height * 0.05f)
+            val bottom = scan.lines.maxOfOrNull { it.first.maxY } ?: (scan.height * 0.95f)
+            val step = ((bottom - top) / editedLines.size).coerceAtLeast(12f)
+            val newLines = editedLines.mapIndexed { i, line ->
+                val y0 = top + i * step
+                val y1 = (y0 + step * 0.85f).coerceAtLeast(y0 + 1f)
+                val box = TextBox(
+                    listOf(
+                        com.snaptext.ocr.Pt(left, y0),
+                        com.snaptext.ocr.Pt(right, y0),
+                        com.snaptext.ocr.Pt(right, y1),
+                        com.snaptext.ocr.Pt(left, y1),
+                    ),
+                    score = 1f,
+                )
+                box to line
+            }
+            return PdfScanText(scan.width, scan.height, newLines)
+        }
     }
 }
 
@@ -244,8 +281,11 @@ object PdfExporter {
                 }
                 PdfContentMode.PHOTO_ONLY -> {
                     pages.forEachIndexed { idx, p ->
+                        val scan = if (textEdited && pages.size == 1 && p.scan != null) {
+                            PdfScanText.withEdits(p.scan, editedText)
+                        } else p.scan
                         p.photoFile?.takeIf { it.exists() }?.let {
-                            addPhotoPage(it, caption = if (pages.size > 1) "${idx + 1} / ${pages.size}" else null, scan = p.scan)
+                            addPhotoPage(it, caption = if (pages.size > 1) "${idx + 1} / ${pages.size}" else null, scan = scan)
                         }
                     }
                     // Fallback if no photo files exist
@@ -254,8 +294,11 @@ object PdfExporter {
                 PdfContentMode.PHOTO_AND_TEXT -> {
                     if (textEdited) {
                         pages.forEachIndexed { idx, p ->
+                            val scan = if (pages.size == 1 && p.scan != null) {
+                                PdfScanText.withEdits(p.scan, editedText)
+                            } else p.scan
                             p.photoFile?.takeIf { it.exists() }?.let {
-                                addPhotoPage(it, caption = "사진 ${idx + 1} / ${pages.size}", scan = p.scan)
+                                addPhotoPage(it, caption = "사진 ${idx + 1} / ${pages.size}", scan = scan)
                             }
                         }
                         addTextPages(editedText, title = "인식된 텍스트 (편집됨)")

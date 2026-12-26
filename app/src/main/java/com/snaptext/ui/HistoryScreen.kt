@@ -37,6 +37,7 @@ import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.snaptext.ui.theme.AppCard
 import com.snaptext.ui.theme.AppShape
+import com.snaptext.ui.theme.PrimaryButton
 import com.snaptext.ui.theme.QuietButton
 import com.snaptext.ui.theme.ScreenSurface
 import com.snaptext.ui.theme.ScreenTitle
@@ -138,6 +140,7 @@ fun HistoryScreen(
     fun pickedText() = items.filter { it.id in picked }.mapNotNull { texts[it.id]?.takeIf(String::isNotBlank) }
         .joinToString("\n\n")
     var labelling by remember { mutableStateOf(false) }
+    var pendingDeleteIds by remember { mutableStateOf<Set<Long>?>(null) }
     val labels = remember(items) { usedLabels(items) }
     // The last record with the chosen label may have lost it meanwhile.
     val label = chosen?.takeIf { it in labels }
@@ -164,13 +167,17 @@ fun HistoryScreen(
                         picked = emptySet()
                     }) { Icon(Icons.Outlined.Share, contentDescription = "공유") }
                     IconButton(onClick = { labelling = true }) { Icon(Icons.AutoMirrored.Outlined.Label, contentDescription = "이름표") }
-                    IconButton(onClick = {
-                        vm.deleteHistory(picked)
-                        picked = emptySet()
-                    }) { Icon(Icons.Outlined.Delete, contentDescription = "삭제") }
+                    IconButton(onClick = { pendingDeleteIds = picked }) {
+                        Icon(Icons.Outlined.Delete, contentDescription = "삭제")
+                    }
                 }
             } else {
                 ScreenTitle("최근 기록", onBack = onClose) {
+                    if (items.isNotEmpty()) {
+                        QuietButton(onClick = { pendingDeleteIds = items.map { it.id }.toSet() }) {
+                            Text("전체 삭제")
+                        }
+                    }
                     QuietButton(onClick = { showTools = true }) {
                         Icon(Icons.Outlined.Handyman, contentDescription = null, modifier = Modifier.size(20.dp))
                         Spacer(Modifier.width(8.dp))
@@ -280,6 +287,24 @@ fun HistoryScreen(
             all = items,
             onLabel = { name, on -> vm.labelHistory(picked, name, on) },
             onDismiss = { labelling = false; picked = emptySet() },
+        )
+    }
+    pendingDeleteIds?.let { ids ->
+        val isAll = ids.size == items.size && items.isNotEmpty()
+        AlertDialog(
+            onDismissRequest = { pendingDeleteIds = null },
+            title = { Text(if (isAll) "모든 기록 ${ids.size}개를 삭제할까요?" else "기록 ${ids.size}개를 삭제할까요?") },
+            text = { Text("사진과 읽은 글, 대화가 함께 지워지며 삭제하면 되돌릴 수 없어요.") },
+            confirmButton = {
+                PrimaryButton(
+                    onClick = {
+                        pendingDeleteIds = null
+                        vm.deleteHistory(ids)
+                        picked = emptySet()
+                    },
+                ) { Text("삭제") }
+            },
+            dismissButton = { QuietButton(onClick = { pendingDeleteIds = null }) { Text("취소") } },
         )
     }
 }

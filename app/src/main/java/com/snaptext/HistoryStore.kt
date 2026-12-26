@@ -84,6 +84,34 @@ class HistoryStore internal constructor(root: File, private val limit: () -> Int
         }
     }
 
+    /**
+     * Replaces a record's photo and text with the redacted versions and removes any extra page photos,
+     * parts metadata, or saved chat that could still hold the unredacted original.
+     */
+    fun replaceWithRedacted(id: Long, redactedPhoto: Bitmap, maskedText: String) {
+        val scaled = scaledForStorage(redactedPhoto)
+        try {
+            replaceWithRedactedTextAndCleanup(id, maskedText) { out ->
+                scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)
+            }
+        } finally {
+            if (scaled !== redactedPhoto) scaled.recycle()
+        }
+    }
+
+    internal fun replaceWithRedactedTextAndCleanup(id: Long, maskedText: String, writePhoto: (OutputStream) -> Unit) =
+        synchronized(lock) {
+            val photo = File(dir, "$id.jpg")
+            if (!photo.exists()) return@synchronized
+            photo.outputStream().use(writePhoto)
+            File(dir, "$id.txt").writeText(maskedText)
+            val extraPhotoRegex = Regex("""$id\.p\d+\.jpg""")
+            dir.list().orEmpty().filter { extraPhotoRegex.matches(it) }.forEach { File(dir, it).delete() }
+            partsFile(id).delete()
+            pagesFile(id).delete()
+            chatFile(id).delete()
+        }
+
     /** An empty file next to the photo marks a capture that was read as handwriting. */
     private fun handwritingFile(id: Long) = File(dir, "$id.hand")
 

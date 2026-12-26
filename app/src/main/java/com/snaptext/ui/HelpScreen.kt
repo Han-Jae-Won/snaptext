@@ -3,19 +3,28 @@ package com.snaptext.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.snaptext.HandwritingModel
 import com.snaptext.PdfPages
 import com.snaptext.ui.theme.AppCard
+import com.snaptext.ui.theme.ChoiceChip
+import com.snaptext.ui.theme.PrimaryButton
 import com.snaptext.ui.theme.ScreenSurface
 import com.snaptext.ui.theme.ScreenTitle
 import com.snaptext.ui.theme.Space
@@ -121,7 +130,7 @@ private val topics = listOf(
             "결과 화면이나 최근 기록의 \"더 하기\"에서 눌러요. 신분증이나 주민번호가 보이면 글 아래에 버튼이 먼저 나와요. 찾은 번호는 사진에서 검게 칠하고, 글에서는 *로 바꿔요.",
             "이름, 주소, 얼굴은 찾지 못하고, 번호도 놓칠 수 있어요. 보내기 전에 꼭 확인하고, 더 가릴 곳은 손가락으로 끌어 주세요.",
             "가린 곳을 누르면 다시 보여요. 직접 끌어 가린 곳은 사진에만 들어가고, 글에는 들어가지 않아요.",
-            "최근 기록에 있는 원래 사진과 글은 그대로 남아요.",
+            "최근 기록에 있는 원래 사진과 글은 기본적으로 그대로 남아요. 가린 뒤 \"가린 문서만 남기고 원본 지우기\"를 누르면 원본을 지울 수 있어요.",
         ),
     ),
     HelpTopic(
@@ -307,16 +316,56 @@ private val topics = listOf(
     ),
 )
 
-/** Plain-language help: one short card per feature. */
+private val quickFaqs = listOf(
+    "인터넷 없이 되나요" to "네. 인쇄 글자 읽기와 손글씨 인식(파일 한 번 받은 뒤) 모두 인터넷 없이 폰 안에서만 동작해요.",
+    "문서는 어디에 남나요" to "찍은 사진과 읽은 글은 이 폰의 최근 기록에만 저장돼요. 앱 서버로 보내지 않으며, '기록 안 남기기'를 켜면 아예 저장하지 않아요.",
+    "손글씨가 틀리면 어떻게 고치나요" to "결과 화면의 글자 칸을 눌러 바로 고칠 수 있어요. '원본 보기' 버튼으로 사진과 번갈아 보며 확인하고, 자주 틀리는 말은 '내 단어장'에 기억시켜 두세요.",
+)
+
+/** Plain-language help: quick FAQ buttons, sample document test, and one short card per feature. */
 @Composable
-fun HelpScreen(onClose: () -> Unit) {
+fun HelpScreen(
+    onTrySample: () -> Unit = {},
+    onClose: () -> Unit,
+) {
     BackHandler(onBack = onClose)
+    var selectedFaq by remember { mutableStateOf(0) }
     ScreenSurface {
         ScreenTitle("도움말", onBack = onClose)
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(horizontal = Space.edge, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(Space.item),
         ) {
+            AppCard {
+                Column(Modifier.padding(Space.card), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("자주 묻는 질문", style = MaterialTheme.typography.titleMedium)
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        quickFaqs.forEachIndexed { index, (question, _) ->
+                            ChoiceChip(
+                                selected = selectedFaq == index,
+                                onClick = { selectedFaq = index },
+                                label = { Text(question) },
+                            )
+                        }
+                    }
+                    Text(quickFaqs[selectedFaq].second, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            AppCard {
+                Column(Modifier.padding(Space.card), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("예시 문서로 시험하기", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "개인정보가 없는 예시 문서로 글자 읽기, 고치기, 개인정보 가리기, PDF 만들기까지 차례로 시험해 볼 수 있어요.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    PrimaryButton(onClick = onTrySample, modifier = Modifier.fillMaxWidth()) {
+                        Text("예시 문서 열어 보기")
+                    }
+                }
+            }
             topics.forEach { topic ->
                 AppCard {
                     Column(Modifier.padding(Space.card), verticalArrangement = Arrangement.spacedBy(8.dp)) {

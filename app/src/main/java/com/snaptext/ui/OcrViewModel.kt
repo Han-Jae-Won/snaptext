@@ -24,6 +24,8 @@ import com.snaptext.PcServer
 import com.snaptext.PdfPages
 import com.snaptext.PdfScanText
 import com.snaptext.PdfSourcePage
+import com.snaptext.SampleDocument
+import com.snaptext.ocr.BatchPageOrder
 import com.snaptext.ocr.BoardMemo
 import com.snaptext.ocr.ExactText
 import com.snaptext.ocr.HandwritingChoice
@@ -343,8 +345,7 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
 
     fun moveBatchPage(page: PdfSourcePage, by: Int) = _batchPages.update { list ->
         val from = list.indexOf(page)
-        val to = from + by
-        if (from < 0 || to !in list.indices) list else list.toMutableList().apply { add(to, removeAt(from)) }
+        BatchPageOrder.move(list, from, by)
     }
 
     fun onCaptureStarted() {
@@ -941,6 +942,30 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
     fun updateHistoryText(id: Long?, text: String) {
         if (id == null) return
         viewModelScope.launch(historyIo) { history.updateText(id, text); refreshHistory() }
+    }
+
+    /** Replaces the record in history with the redacted image and masked text, removing the original. */
+    fun replaceHistoryWithRedacted(id: Long?, redactedPhoto: Bitmap, maskedText: String) {
+        if (id == null) return
+        viewModelScope.launch(historyIo) {
+            runCatching { history.replaceWithRedacted(id, redactedPhoto, maskedText) }
+                .onFailure { Log.e(TAG, "Replacing history with redacted photo failed", it) }
+            refreshHistory()
+        }
+    }
+
+    /** Opens the personal-info-free example document so users can test reading, editing, redacting, and PDF export. */
+    fun openSampleDocument() {
+        foreground?.cancel()
+        foreground = null
+        val (bitmap, result) = SampleDocument.createBitmapAndResult()
+        _state.value = OcrUiState.Done(
+            result = result,
+            photo = bitmap,
+            historyId = null,
+            language = settings.value.language,
+            private = true,
+        )
     }
 
     /** How many records were just deleted and can still be brought back; 0 for none. */

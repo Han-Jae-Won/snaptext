@@ -839,6 +839,9 @@ private fun CameraContent(
                     s = s,
                     initialMergeParagraphs = settings.mergeParagraphs,
                     onRetake = vm::reset,
+                    onPickFromGallery = {
+                        pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
                     onReRecognize = vm::reRecognize,
                     onUseOriginal = vm::readOriginal,
                     handwritingModel = handwritingModel,
@@ -851,6 +854,9 @@ private fun CameraContent(
                     onSendToPc = vm::sendToPc,
                     returnAfterSend = settings.returnAfterSend,
                     onReadBoard = { vm.readBoard(s.photo, it, s.language) },
+                    onKeepRedactedOnly = { redacted, maskedText ->
+                        vm.replaceHistoryWithRedacted(s.historyId, redacted, maskedText)
+                    },
                     records = historyItems,
                     onSent = { vm.shotUsed(s.clock) },
                 )
@@ -910,6 +916,11 @@ private fun CameraContent(
                 onSaveBackup = vm::saveBackup,
                 onRestoreBackup = vm::restoreBackup,
                 pickTarget = pickTarget,
+                onTrySample = {
+                    showSettings = false
+                    pickTarget = false
+                    vm.openSampleDocument()
+                },
                 onClose = { showSettings = false; pickTarget = false },
             )
         }

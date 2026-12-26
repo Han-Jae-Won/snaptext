@@ -103,6 +103,7 @@ fun SettingsScreen(
     onRestoreBackup: (Uri) -> Unit,
     /** Opened to choose the app to send to. */
     pickTarget: Boolean = false,
+    onTrySample: () -> Unit = {},
     onClose: () -> Unit,
 ) {
     var pickApp by remember { mutableStateOf(false) }
@@ -114,7 +115,13 @@ fun SettingsScreen(
         return
     }
     if (showHelp) {
-        HelpScreen(onClose = { showHelp = false })
+        HelpScreen(
+            onTrySample = {
+                showHelp = false
+                onTrySample()
+            },
+            onClose = { showHelp = false },
+        )
         return
     }
     if (showPrivacy) {
