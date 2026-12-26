@@ -53,6 +53,7 @@ fun BatchPagesScreen(
     pages: List<PdfSourcePage>,
     onMove: (PdfSourcePage, Int) -> Unit,
     onRemove: (PdfSourcePage) -> Unit,
+    onReplace: (Int) -> Unit = {},
     /** How many pages were just taken out and can be put back. */
     removed: Int,
     onUndoRemove: () -> Unit,
@@ -75,26 +76,33 @@ fun BatchPagesScreen(
         ) {
             itemsIndexed(pages, key = { i, page -> page.historyId ?: page.photoFile?.path ?: -i }) { i, page ->
                 AppCard(Modifier.animateItem()) {
-                    Row(Modifier.padding(start = 12.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        val photo by produceState<Bitmap?>(null, page.photoFile) {
-                            value = withContext(Dispatchers.IO) { page.photoFile?.let { HistoryStore.thumbnail(it) } }
+                    Column(Modifier.padding(start = 12.dp, top = 12.dp, bottom = 4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            val photo by produceState<Bitmap?>(null, page.photoFile) {
+                                value = withContext(Dispatchers.IO) { page.photoFile?.let { HistoryStore.thumbnail(it) } }
+                            }
+                            Box(Modifier.size(64.dp).clip(AppShape).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
+                                photo?.let { Image(it.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("${i + 1}번째", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(page.text, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                            IconButton(onClick = { onMove(page, -1) }, enabled = i > 0, modifier = Modifier.size(40.dp)) {
+                                Icon(Icons.Outlined.KeyboardArrowUp, contentDescription = "위로 옮기기")
+                            }
+                            IconButton(onClick = { onMove(page, 1) }, enabled = i < pages.lastIndex, modifier = Modifier.size(40.dp)) {
+                                Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = "아래로 옮기기")
+                            }
+                            IconButton(onClick = { onRemove(page) }, modifier = Modifier.size(40.dp)) {
+                                Icon(Icons.Outlined.Close, contentDescription = "${i + 1}번째 빼기", modifier = Modifier.size(20.dp))
+                            }
                         }
-                        Box(Modifier.size(64.dp).clip(AppShape).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
-                            photo?.let { Image(it.asImageBitmap(), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text("${i + 1}번째", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(page.text, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        }
-                        IconButton(onClick = { onMove(page, -1) }, enabled = i > 0, modifier = Modifier.size(40.dp)) {
-                            Icon(Icons.Outlined.KeyboardArrowUp, contentDescription = "위로 옮기기")
-                        }
-                        IconButton(onClick = { onMove(page, 1) }, enabled = i < pages.lastIndex, modifier = Modifier.size(40.dp)) {
-                            Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = "아래로 옮기기")
-                        }
-                        IconButton(onClick = { onRemove(page) }, modifier = Modifier.size(40.dp)) {
-                            Icon(Icons.Outlined.Close, contentDescription = "${i + 1}번째 빼기", modifier = Modifier.size(20.dp))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            com.snaptext.ui.theme.QuietButton(onClick = { onReplace(i) }) {
+                                Text("이 장만 바꾸기")
+                            }
                         }
                     }
                 }

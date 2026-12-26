@@ -25,8 +25,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import android.graphics.Bitmap
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.ChevronLeft
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloseFullscreen
 import androidx.compose.material.icons.outlined.Crop
@@ -36,6 +39,7 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.OpenInFull
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -46,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -64,6 +69,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.snaptext.ui.theme.AppCard
@@ -92,12 +98,17 @@ import com.snaptext.PdfSourcePage
 import com.snaptext.ShareHelper
 import com.snaptext.Tool
 import com.snaptext.ocr.CopyTextFormat
+import com.snaptext.ocr.DocumentSearch
 import com.snaptext.ocr.HandwritingChoice
 import com.snaptext.ocr.OcrLanguage
 import com.snaptext.ocr.Pt
 import com.snaptext.ocr.ReadMode
+import com.snaptext.ocr.ResultCandidates
+import com.snaptext.ocr.ValueCandidate
 import com.snaptext.ocr.joinLines
 import com.snaptext.ocr.joinLinesAsTable
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.min
 
@@ -156,6 +167,15 @@ fun ResultScreen(
     var photoLarge by remember { mutableStateOf(false) }
     var showPhotoOnly by remember(r) { mutableStateOf(false) }
     var straightenConfirmed by remember(s.original) { mutableStateOf(false) }
+    var showFind by remember(r) { mutableStateOf(false) }
+    var findQuery by remember(r) { mutableStateOf("") }
+    var findIndex by remember(r) { mutableStateOf(0) }
+    val lowConfidenceIndices = remember(pieces) {
+        pieces.indices.filter { pieces[it].box.score in 0.01f..0.72f }
+    }
+    var lowConfFocus by remember(r) { mutableStateOf(0) }
+    var focusedPieceIndex by remember(r) { mutableStateOf<Int?>(null) }
+    val candidates = remember(text) { ResultCandidates.extract(text) }
     var showCopyMenu by remember { mutableStateOf(false) }
     var showSaveDialog by remember { mutableStateOf(false) }
     var showTranslate by remember { mutableStateOf(false) }
@@ -368,7 +388,13 @@ fun ResultScreen(
                 .pointerInput(r, viewSize) {
                     detectTapGestures { p ->
                         hit(p)?.let { i ->
-                            recompute(if (i in selected) selected - i else selected + i, mergeParagraphs)
+                            focusedPieceIndex = i
+                            val tappedText = pieces[i].text.trim()
+                            if (tappedText.isNotEmpty() && !showPhotoOnly) {
+                                showFind = true
+                                findQuery = tappedText
+                                findIndex = 0
+                            }
                         }
                     }
                 }
@@ -406,16 +432,35 @@ fun ResultScreen(
         ) {
             Image(image, contentDescription = "촬영한 사진", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
             Canvas(Modifier.fillMaxSize()) {
+                val focusedLow = if (lowConfidenceIndices.isNotEmpty()) lowConfidenceIndices[lowConfFocus % lowConfidenceIndices.size] else -1
                 pieces.forEachIndexed { i, piece ->
                     val c = piece.box.corners.map(::toView)
                     val path = Path().apply {
                         moveTo(c[0].x, c[0].y); c.drop(1).forEach { lineTo(it.x, it.y) }; close()
                     }
-                    if (i in selected) {
-                        drawPath(path, accent.copy(alpha = 0.25f))
-                        drawPath(path, accent, style = Stroke(1.5.dp.toPx()))
-                    } else {
-                        drawPath(path, Color(0x99FFFFFF), style = Stroke(1.dp.toPx()))
+                    val isLow = i in lowConfidenceIndices
+                    val isFocusedLow = i == focusedLow && isLow
+                    val isFocusedTap = i == focusedPieceIndex
+                    when {
+                        isFocusedTap -> {
+                            drawPath(path, accent.copy(alpha = 0.42f))
+                            drawPath(path, accent, style = Stroke(2.5.dp.toPx()))
+                        }
+                        isFocusedLow -> {
+                            drawPath(path, Color(0x55F59E0B))
+                            drawPath(path, Color(0xFFD97706), style = Stroke(2.5.dp.toPx()))
+                        }
+                        i in selected && isLow -> {
+                            drawPath(path, Color(0x28F59E0B))
+                            drawPath(path, Color(0xFFD97706).copy(alpha = 0.7f), style = Stroke(1.5.dp.toPx()))
+                        }
+                        i in selected -> {
+                            drawPath(path, accent.copy(alpha = 0.25f))
+                            drawPath(path, accent, style = Stroke(1.5.dp.toPx()))
+                        }
+                        else -> {
+                            drawPath(path, Color(0x99FFFFFF), style = Stroke(1.dp.toPx()))
+                        }
                     }
                 }
                 crop?.let { c ->
@@ -492,7 +537,43 @@ fun ResultScreen(
                     )
                 }
             }
-            if (s.private) PrivateNote()
+            if (s.private) PrivateNote() else OfflineNote()
+            if (candidates.isNotEmpty() && !showPhotoOnly) {
+                CandidateCard(
+                    candidates = candidates,
+                    onPick = { candidate ->
+                        showFind = true
+                        findQuery = candidate.query
+                        findIndex = 0
+                        ShareHelper.copyToClipboard(context, candidate.display, "${candidate.kind.label} 후보를 복사했어요.")
+                    },
+                )
+            }
+            focusedPieceIndex?.takeIf { it in pieces.indices && !showPhotoOnly }?.let { idx ->
+                val isIncluded = idx in selected
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = 4.dp)
+                        .background(MaterialTheme.colorScheme.secondaryContainer, AppShape)
+                        .padding(start = 12.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        pieces[idx].text.trim(),
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    QuietButton(onClick = {
+                        recompute(if (isIncluded) selected - idx else selected + idx, mergeParagraphs)
+                    }) {
+                        Text(if (isIncluded) "이 줄 빼기" else "이 줄 넣기")
+                    }
+                    IconButton(onClick = { focusedPieceIndex = null }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Outlined.Close, contentDescription = "닫기", modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
             if (r.handwriting) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Icon(
@@ -554,6 +635,24 @@ fun ResultScreen(
                             leadingIcon = { Icon(if (crop != null) Icons.Outlined.Check else Icons.Outlined.Crop, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         )
                     }
+                    if (text.isNotBlank() && !showPhotoOnly) {
+                        ChoiceChip(
+                            selected = showFind,
+                            onClick = { showFind = !showFind },
+                            label = { Text("찾기") },
+                            leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        )
+                    }
+                    if (lowConfidenceIndices.isNotEmpty() && !showPhotoOnly) {
+                        ChoiceChip(
+                            selected = false,
+                            onClick = {
+                                photoLarge = true
+                                lowConfFocus = (lowConfFocus + 1) % lowConfidenceIndices.size
+                            },
+                            label = { Text("확인 필요 ${lowConfidenceIndices.size}곳") },
+                        )
+                    }
                     if (pieces.isNotEmpty() && tagsOnly && !showPhotoOnly) {
                         ChoiceChip(
                             selected = true,
@@ -569,6 +668,34 @@ fun ResultScreen(
                     onOpenCollection = { extra = Extra.COLLECTION },
                     onUndo = if (pieces.isNotEmpty() && canReset) ::undoAll else null,
                 )
+            }
+
+            if (showFind && !showPhotoOnly) {
+                val matches = remember(text, findQuery) { DocumentSearch.findRanges(text, findQuery) }
+                val safeIndex = if (matches.isEmpty()) 0 else findIndex.coerceIn(0, matches.lastIndex)
+                Row(
+                    Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    OutlinedTextField(
+                        colors = fieldColors(),
+                        value = findQuery,
+                        onValueChange = { findQuery = it; findIndex = 0 },
+                        placeholder = { Text("문서 안에서 낱말 찾기") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        if (findQuery.isBlank()) "" else if (matches.isEmpty()) "0/0" else "${safeIndex + 1}/${matches.size}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    QuietButton(
+                        onClick = { if (matches.isNotEmpty()) findIndex = (safeIndex + 1) % matches.size },
+                        enabled = matches.size > 1,
+                    ) { Text("다음") }
+                }
             }
 
             if (!showPhotoOnly) {
@@ -639,27 +766,27 @@ fun ResultScreen(
                     }
                     QuietMenu(expanded = showCopyMenu, onDismissRequest = { showCopyMenu = false }) {
                         DropdownMenuItem(
-                            text = { Text(CopyTextFormat.Mode.KEEP_LINE_BREAKS.label) },
+                            text = { Text(CopyTextFormat.Mode.ORIGINAL.label) },
                             onClick = {
                                 showCopyMenu = false
                                 textUsed(text)
                                 ShareHelper.copyToClipboard(
                                     context,
-                                    CopyTextFormat.format(text, singleLine = false),
-                                    "줄바꿈 그대로 복사했어요.",
+                                    CopyTextFormat.format(text, CopyTextFormat.Mode.ORIGINAL),
+                                    "원본 그대로 복사했어요.",
                                 )
                                 sent()
                             },
                         )
                         DropdownMenuItem(
-                            text = { Text(CopyTextFormat.Mode.SINGLE_LINE.label) },
+                            text = { Text(CopyTextFormat.Mode.CLEAN_LINE_BREAKS.label) },
                             onClick = {
                                 showCopyMenu = false
                                 textUsed(text)
                                 ShareHelper.copyToClipboard(
                                     context,
-                                    CopyTextFormat.format(text, singleLine = true),
-                                    "한 줄로 합쳐 복사했어요.",
+                                    CopyTextFormat.format(text, CopyTextFormat.Mode.CLEAN_LINE_BREAKS),
+                                    "줄바꿈을 정리해 복사했어요.",
                                 )
                                 sent()
                             },
@@ -846,6 +973,103 @@ private fun PrivateNote() {
     }
 }
 
+/** Subtle trust line matching the app's offline, no-account promise. */
+@Composable
+private fun OfflineNote() {
+    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        val soft = MaterialTheme.colorScheme.onSurfaceVariant
+        Icon(Icons.Outlined.Lock, contentDescription = null, tint = soft, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("읽기는 인터넷 없이 폰 안에서 끝났어요", color = soft, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+/** Shows extracted date and amount candidates clearly labeled as candidates to verify against the original. */
+@Composable
+private fun CandidateCard(
+    candidates: List<ValueCandidate>,
+    onPick: (ValueCandidate) -> Unit,
+) {
+    AppCard(Modifier.padding(bottom = 6.dp)) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                "날짜·금액 후보 (오인식 확인 필요)",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                candidates.forEach { candidate ->
+                    ChoiceChip(
+                        selected = false,
+                        onClick = { onPick(candidate) },
+                        label = { Text("${candidate.kind.label} · ${candidate.display}") },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Compact bottom strip for multi-page results: shows page order, reorder arrows, and a persistent '장 추가' button. */
+@Composable
+private fun BatchThumbnailStrip(
+    pages: List<PdfSourcePage>,
+    onMovePage: (PdfSourcePage, Int) -> Unit,
+    onAddPage: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        pages.forEachIndexed { index, page ->
+            val thumb by produceState<Bitmap?>(null, page.photoFile) {
+                value = withContext(Dispatchers.IO) { page.photoFile?.let { HistoryStore.thumbnail(it, maxSide = 140) } }
+            }
+            Column(
+                Modifier.clip(AppShape)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                    .padding(4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(Modifier.size(width = 52.dp, height = 64.dp).clip(AppShape).background(MaterialTheme.colorScheme.surface)) {
+                    thumb?.let {
+                        Image(it.asImageBitmap(), contentDescription = "${index + 1}번째 장", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                    }
+                    Text(
+                        "${index + 1}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White,
+                        modifier = Modifier.align(Alignment.TopStart).background(Color(0xAA000000)).padding(horizontal = 4.dp, vertical = 1.dp),
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { onMovePage(page, -1) }, enabled = index > 0, modifier = Modifier.size(24.dp)) {
+                        Icon(Icons.Outlined.ChevronLeft, contentDescription = "앞으로", modifier = Modifier.size(16.dp))
+                    }
+                    IconButton(onClick = { onMovePage(page, 1) }, enabled = index < pages.lastIndex, modifier = Modifier.size(24.dp)) {
+                        Icon(Icons.Outlined.ChevronRight, contentDescription = "뒤로", modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
+        Column(
+            Modifier.size(width = 64.dp, height = 96.dp)
+                .clip(AppShape)
+                .background(MaterialTheme.colorScheme.secondaryContainer)
+                .clickable(onClick = onAddPage),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Icon(Icons.Outlined.Add, contentDescription = "장 추가", tint = MaterialTheme.colorScheme.onSecondaryContainer)
+            Text("장 추가", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+        }
+    }
+}
+
 /** Displays merged text from multi-page batch capture or a PDF, to copy, share or save. */
 @Composable
 fun BatchResultScreen(
@@ -853,6 +1077,8 @@ fun BatchResultScreen(
     onClose: () -> Unit,
     onTextUsed: (String) -> Unit = {},
     onSendToPc: (String) -> Unit = {},
+    onMovePage: (PdfSourcePage, Int) -> Unit = { _, _ -> },
+    onAddPage: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var text by remember(s) { mutableStateOf(s.combinedText) }
@@ -869,7 +1095,7 @@ fun BatchResultScreen(
         }
         ScreenTitle(title, onBack = onClose)
         Column(Modifier.fillMaxSize().padding(horizontal = Space.edge, vertical = 8.dp)) {
-            if (s.private) PrivateNote()
+            if (s.private) PrivateNote() else OfflineNote()
             OutlinedTextField(
                 colors = fieldColors(),
                 value = text,
@@ -878,6 +1104,13 @@ fun BatchResultScreen(
                 textStyle = ReadingText,
             )
             RememberWord(s.combinedText, text, edited) { SmartActionChips(text) }
+            if (s.pdfPages == null && s.pages.isNotEmpty()) {
+                BatchThumbnailStrip(
+                    pages = s.pages,
+                    onMovePage = onMovePage,
+                    onAddPage = onAddPage,
+                )
+            }
             Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PrimaryButton(

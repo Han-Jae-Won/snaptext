@@ -89,7 +89,18 @@ object PdfExporter {
     private const val FOOTER_HEIGHT = 24f
     private const val MAX_PHOTO_SIDE = 1600
 
-    fun defaultBaseName(nowMillis: Long = System.currentTimeMillis()): String {
+    fun defaultBaseName(nowMillis: Long = System.currentTimeMillis(), firstLineSource: String = ""): String {
+        val dateStamp = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(nowMillis))
+        val firstLine = firstLineSource
+            .lineSequence()
+            .map { it.trim() }
+            .firstOrNull { it.isNotEmpty() }
+            ?.replace(Regex("""[\\/:*?"<>|]+"""), " ")
+            ?.replace(Regex("""\s+"""), " ")
+            ?.trim()
+            ?.take(32)
+            .orEmpty()
+        if (firstLine.isNotEmpty()) return "${dateStamp}_$firstLine"
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(nowMillis))
         return "SnapText_$stamp"
     }
@@ -118,9 +129,8 @@ object PdfExporter {
         textEdited: Boolean,
         mode: PdfContentMode?,
     ): File? = runCatching {
+        TempFileRules.clearShareCache(context)
         val dir = File(context.cacheDir, "pdf").apply { mkdirs() }
-        // Keep cache directory small by removing previously shared files.
-        dir.listFiles()?.forEach { it.delete() }
         val file = File(dir, safeName)
         file.outputStream().use { out -> write(out, pages, editedText, textEdited, mode) }
         file

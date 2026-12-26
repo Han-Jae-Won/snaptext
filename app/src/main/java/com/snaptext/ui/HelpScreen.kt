@@ -20,11 +20,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.snaptext.DailyTip
 import com.snaptext.HandwritingModel
 import com.snaptext.PdfPages
 import com.snaptext.ui.theme.AppCard
 import com.snaptext.ui.theme.ChoiceChip
 import com.snaptext.ui.theme.PrimaryButton
+import com.snaptext.ui.theme.QuietButton
 import com.snaptext.ui.theme.ScreenSurface
 import com.snaptext.ui.theme.ScreenTitle
 import com.snaptext.ui.theme.Space
@@ -330,6 +332,8 @@ fun HelpScreen(
 ) {
     BackHandler(onBack = onClose)
     var selectedFaq by remember { mutableStateOf(0) }
+    var showTips by remember { mutableStateOf(false) }
+    val tipsByPlace = remember { DailyTip.entries.groupBy { it.where } }
     ScreenSurface {
         ScreenTitle("도움말", onBack = onClose)
         Column(
@@ -363,6 +367,35 @@ fun HelpScreen(
                     )
                     PrimaryButton(onClick = onTrySample, modifier = Modifier.fillMaxWidth()) {
                         Text("예시 문서 열어 보기")
+                    }
+                }
+            }
+            AppCard {
+                Column(Modifier.padding(Space.card), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("또박이의 지난 안내 모음 (${DailyTip.entries.size}개)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        QuietButton(onClick = { showTips = !showTips }) {
+                            Text(if (showTips) "접기" else "모두 보기")
+                        }
+                    }
+                    if (!showTips) {
+                        Text(
+                            "하루에 하나씩 알려 준 기능을 주제별로 다시 볼 수 있어요.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        tipsByPlace.forEach { (place, tips) ->
+                            Text(
+                                place,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(top = 6.dp),
+                            )
+                            tips.forEach { tip ->
+                                Text("• ${tip.title}: ${tip.line}", style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
                     }
                 }
             }

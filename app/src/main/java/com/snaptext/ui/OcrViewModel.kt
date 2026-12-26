@@ -25,6 +25,7 @@ import com.snaptext.PdfPages
 import com.snaptext.PdfScanText
 import com.snaptext.PdfSourcePage
 import com.snaptext.SampleDocument
+import com.snaptext.TempFileRules
 import com.snaptext.ocr.BatchPageOrder
 import com.snaptext.ocr.BoardMemo
 import com.snaptext.ocr.ExactText
@@ -341,11 +342,48 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** The copies of private pages; the other photos belong to history. */
-    private fun deletePhotos(pages: List<PdfSourcePage>) = pages.filter { it.historyId == null }.forEach { it.photoFile?.delete() }
+    private fun deletePhotos(pages: List<PdfSourcePage>) {
+        TempFileRules.deleteFiles(pages.filter { it.historyId == null }.map { it.photoFile })
+    }
+
+    /** Non-null when the next captured or picked photo replaces only this batch page index. */
+    private val _replacingBatchIndex = MutableStateFlow<Int?>(null)
+    val replacingBatchIndex: StateFlow<Int?> = _replacingBatchIndex
+
+    fun startReplaceBatchPage(index: Int) {
+        if (index !in _batchPages.value.indices) return
+        _replacingBatchIndex.value = index
+        _batchMode.value = true
+    }
+
+    fun cancelReplaceBatchPage() {
+        _replacingBatchIndex.value = null
+    }
 
     fun moveBatchPage(page: PdfSourcePage, by: Int) = _batchPages.update { list ->
         val from = list.indexOf(page)
         BatchPageOrder.move(list, from, by)
+    }
+
+    /** Reorders pages directly inside the batch result thumbnail strip and refreshes combined text. */
+    fun moveBatchResultPage(page: PdfSourcePage, by: Int) {
+        val current = _state.value as? OcrUiState.BatchDone ?: return
+        val from = current.pages.indexOf(page)
+        val reordered = BatchPageOrder.move(current.pages, from, by)
+        if (reordered === current.pages) return
+        val combined = reordered.joinToString("\n\n") { it.text }
+        _state.value = current.copy(
+            pages = reordered,
+            combinedText = if (current.tagsOnly) HashTags.join(combined) else combined,
+        )
+    }
+
+    /** Returns from batch result to camera batch mode with the current pages intact so more can be added. */
+    fun reopenBatchForAddMore(s: OcrUiState.BatchDone) {
+        _batchPages.value = s.pages
+        _batchMode.value = true
+        _replacingBatchIndex.value = null
+        _state.value = OcrUiState.Idle
     }
 
     fun onCaptureStarted() {
@@ -362,6 +400,8 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
         // As set when the photo was taken, even if it is changed while the photo is being read.
         val tagsOnly = settings.value.tagsOnly
         if (_batchMode.value) {
+            val replaceIndex = _replacingBatchIndex.value
+            _replacingBatchIndex.value = null
             _pending.update { it + 1 }
             viewModelScope.launch {
                 try {
@@ -372,9 +412,16 @@ class OcrViewModel(app: Application) : AndroidViewModel(app) {
                     } else {
                         val photoFile = pagePhoto(done)
                         val page = PdfSourcePage(text = text, photoFile = photoFile, scan = PdfScanText.of(done.result), historyId = done.historyId)
-                        var count = 0
-                        _batchPages.update { list -> (list + page).also { count = it.size } }
-                        toast("${count}번째 페이지 추가됨" + warnings(done))
+                        if (replaceIndex != null && replaceIndex in _batchPages.value.indices) {
+                            val previous = _batchPages.value[replaceIndex]
+                            _batchPages.update { list -> BatchPageOrder.replaceAt(list, replaceIndex, page) }
+                            if (previous.historyId == null) TempFileRules.deleteFiles(listOf(previous.photoFile))
+                            toast("${replaceIndex + 1}번째 장을 바꿨어요" + warnings(done))
+                        } else {
+                            var count = 0
+                            _batchPages.update { list -> (list + page).also { count = it.size } }
+                            toast("${count}번째 페이지 추가됨" + warnings(done))
+                        }
                     }
                 } catch (e: RetakeSignal) {
                     _retake.tryEmit(Unit)

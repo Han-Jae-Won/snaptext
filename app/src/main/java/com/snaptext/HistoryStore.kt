@@ -41,6 +41,29 @@ class HistoryStore internal constructor(root: File, private val limit: () -> Int
     /** Records just deleted, until they can't be brought back any more. */
     private val trash = File(root, "history_deleted")
     private val pinnedFile = File(dir, "pinned.txt")
+    private val schemaFile = File(dir, "schema.version")
+
+    init {
+        synchronized(lock) { ensureSchemaVersionLocked() }
+    }
+
+    /** Current on-disk schema version (0 for legacy unversioned directories before first open). */
+    fun schemaVersion(): Int = synchronized(lock) {
+        schemaFile.takeIf { it.exists() }?.readText()?.trim()?.toIntOrNull() ?: 0
+    }
+
+    /**
+     * Migrates older on-disk record layouts to [SCHEMA_VERSION] in one place so existing
+     * captures remain readable across app updates.
+     */
+    private fun ensureSchemaVersionLocked() {
+        val current = schemaFile.takeIf { it.exists() }?.readText()?.trim()?.toIntOrNull() ?: 0
+        if (current >= SCHEMA_VERSION) return
+        // v0 -> v1: legacy records already store photo/text/parts/labels sidecar files.
+        // Recording SCHEMA_VERSION marks the directory as verified under the v1 layout.
+        dir.mkdirs()
+        schemaFile.writeText(SCHEMA_VERSION.toString())
+    }
 
     /** Reserves a unique id, so a result can show before its files are written with [save]. */
     fun newId(): Long = synchronized(lock) {
@@ -330,6 +353,9 @@ class HistoryStore internal constructor(root: File, private val limit: () -> Int
     }
 
     companion object {
+        /** On-disk history directory layout version. */
+        const val SCHEMA_VERSION = 1
+
         /** From this many on, the user is asked whether to keep them all. */
         const val ASK_FROM = 200
 
@@ -346,25 +372,11 @@ class HistoryStore internal constructor(root: File, private val limit: () -> Int
         private var lastId = 0L
 
         /** [photo] at the size it is kept in; the same bitmap when it is small enough already. */
-        fun scaledForStorage(photo: Bitmap): Bitmap {
-            val longest = maxOf(photo.width, photo.height)
-            if (longest <= MAX_PHOTO_SIDE) return photo
-            val s = MAX_PHOTO_SIDE.toFloat() / longest
-            return Bitmap.createScaledBitmap(
-                photo, maxOf(1, (photo.width * s).toInt()), maxOf(1, (photo.height * s).toInt()), true,
-            )
-        }
+        fun scaledForStorage(photo: Bitmap): Bitmap = BitmapLoader.scaleDownIfNeeded(photo, MAX_PHOTO_SIDE)
 
         fun photoFile(context: Context, id: Long) = File(File(context.filesDir, "history"), "$id.jpg")
 
-        fun thumbnail(file: File, maxSide: Int = 240): Bitmap? {
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(file.path, bounds)
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-            var sample = 1
-            while (bounds.outWidth / (sample * 2) >= maxSide && bounds.outHeight / (sample * 2) >= maxSide) sample *= 2
-            return BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
-        }
+        fun thumbnail(file: File, maxSide: Int = 240): Bitmap? = BitmapLoader.decodeDownsampled(file, maxSide)
 
         /** Copies a saved photo into the phone's gallery (Pictures/SnapText). */
         fun saveToGallery(context: Context, file: File): Boolean =

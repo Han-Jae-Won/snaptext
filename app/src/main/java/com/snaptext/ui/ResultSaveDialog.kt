@@ -15,7 +15,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -100,7 +104,7 @@ internal fun SaveDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val hasPhotos = remember(pages) { pages.any { it.photoFile != null } }
-    var fileName by remember { mutableStateOf(PdfExporter.defaultBaseName()) }
+    var fileName by remember(editedText) { mutableStateOf(PdfExporter.defaultBaseName(firstLineSource = editedText)) }
     // Null is a plain text file.
     var mode by remember { mutableStateOf(if (hasPhotos || initialMode == null) initialMode else PdfContentMode.TEXT_ONLY) }
     var exporting by remember { mutableStateOf(false) }
@@ -155,6 +159,13 @@ internal fun SaveDialog(
                     onValueChange = { fileName = it },
                     label = { Text("파일 이름") },
                     suffix = { Text(if (mode == null) ".txt" else ".pdf") },
+                    trailingIcon = if (fileName.isNotEmpty() && !exporting) {
+                        {
+                            IconButton(onClick = { fileName = "" }) {
+                                Icon(Icons.Outlined.Close, contentDescription = "파일 이름 지우기")
+                            }
+                        }
+                    } else null,
                     singleLine = true,
                     enabled = !exporting,
                     modifier = Modifier.fillMaxWidth(),

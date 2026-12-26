@@ -2,11 +2,14 @@ package com.snaptext
 
 import com.snaptext.ocr.BatchPageOrder
 import com.snaptext.ocr.CopyTextFormat
+import com.snaptext.ocr.DocumentSearch
 import com.snaptext.ocr.HandwritingQuality
 import com.snaptext.ocr.OcrPiece
 import com.snaptext.ocr.OcrResult
 import com.snaptext.ocr.Pt
+import com.snaptext.ocr.ResultCandidates
 import com.snaptext.ocr.TextBox
+import com.snaptext.ocr.ValueCandidate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -51,10 +54,37 @@ class RegressionIntegrityTest {
     }
 
     @Test
-    fun copyTextFormatKeepsOrJoinsLineBreaks() {
-        val raw = "첫 번째 줄\n두 번째 줄\r\n  세 번째\t줄  \n\n네 번째"
-        assertEquals(raw, CopyTextFormat.format(raw, singleLine = false))
-        assertEquals("첫 번째 줄 두 번째 줄 세 번째 줄 네 번째", CopyTextFormat.format(raw, singleLine = true))
+    fun copyTextFormatKeepsOriginalOrCleansLineBreaksByParagraph() {
+        val raw = "첫 번째 줄\n두 번째 줄\r\n  세 번째\t줄  \n\n네 번째 문단\n이어지는 문장"
+        assertEquals(raw, CopyTextFormat.format(raw, CopyTextFormat.Mode.ORIGINAL))
+        assertEquals(
+            "첫 번째 줄 두 번째 줄 세 번째 줄\n\n네 번째 문단 이어지는 문장",
+            CopyTextFormat.format(raw, CopyTextFormat.Mode.CLEAN_LINE_BREAKS),
+        )
+        assertEquals(
+            "첫 번째 줄 두 번째 줄 세 번째 줄\n\n네 번째 문단 이어지는 문장",
+            CopyTextFormat.format(raw, singleLine = true),
+        )
+    }
+
+    @Test
+    fun documentSearchFindsAllCaseInsensitiveMatches() {
+        val text = "SnapText로 문서를 읽고\nsnaptext에서 PDF를 만듭니다."
+        val ranges = DocumentSearch.findRanges(text, "snaptext")
+        assertEquals(2, ranges.size)
+        assertEquals("SnapText", text.substring(ranges[0]))
+        assertEquals("snaptext", text.substring(ranges[1]))
+        assertTrue(DocumentSearch.findRanges(text, "   ").isEmpty())
+        assertTrue(DocumentSearch.findRanges(text, "없는낱말").isEmpty())
+    }
+
+    @Test
+    fun pdfDefaultBaseNameUsesDateAndFirstLineOrFallsBack() {
+        val named = PdfExporter.defaultBaseName(nowMillis = 0L, firstLineSource = "\n  회의록: 12/27 일정*  \n본문")
+        assertTrue(named.endsWith("_회의록 12 27 일정"))
+        assertTrue(Regex("""\d{4}-\d{2}-\d{2}_.+""").matches(named))
+        val fallback = PdfExporter.defaultBaseName(nowMillis = 0L, firstLineSource = "   \n\t  ")
+        assertTrue(fallback.startsWith("SnapText_"))
     }
 
     @Test
@@ -118,5 +148,54 @@ class RegressionIntegrityTest {
         assertFalse(File(dir, "10.p1.jpg").exists())
         assertFalse(File(dir, "10.parts.json").exists())
         assertFalse(File(dir, "10.chat.json").exists())
+    }
+
+    @Test
+    fun batchPageOrderReplaceAtChangesOnlyTargetPage() {
+        val pages = listOf("p1", "p2", "p3", "p4")
+        assertEquals(listOf("p1", "new2", "p3", "p4"), BatchPageOrder.replaceAt(pages, 1, "new2"))
+        assertEquals(pages, BatchPageOrder.replaceAt(pages, -1, "x"))
+        assertEquals(pages, BatchPageOrder.replaceAt(pages, 9, "x"))
+    }
+
+    @Test
+    fun resultCandidatesExtractDatesAndAmountsWithTotalFirst() {
+        val sample = """
+            영수증
+            날짜: 2026년 12월 27일
+            아메리카노 4,500원
+            합계 12,500원
+        """.trimIndent()
+        val found = ResultCandidates.extract(sample)
+        assertTrue(found.any { it.kind == ValueCandidate.Kind.DATE && it.display.contains("2026년 12월 27일") })
+        val amounts = found.filter { it.kind == ValueCandidate.Kind.AMOUNT }
+        assertTrue(amounts.isNotEmpty())
+        assertEquals("12,500원", amounts.first().display)
+    }
+
+    @Test
+    fun historyStoreMigratesLegacyDirectoryToSchemaVersion1() {
+        val dir = File(tmp.root, "history").apply { mkdirs() }
+        File(dir, "42.jpg").writeText("legacy photo")
+        File(dir, "42.txt").writeText("legacy text")
+        assertFalse(File(dir, "schema.version").exists())
+
+        val store = HistoryStore(tmp.root) { 0 }
+        assertEquals(HistoryStore.SCHEMA_VERSION, store.schemaVersion())
+        assertEquals("42.jpg", store.list().single().photo.name)
+        assertEquals("legacy text", store.list().single().text)
+    }
+
+    @Test
+    fun tempFileRulesDeletesFilesAndClearsDirectory() {
+        val cache = File(tmp.root, "pdf_cache").apply { mkdirs() }
+        val a = File(cache, "a.pdf").apply { writeText("a") }
+        val b = File(cache, "b.txt").apply { writeText("b") }
+        assertEquals(1, TempFileRules.deleteFiles(listOf(a, null, File(cache, "missing"))))
+        assertFalse(a.exists())
+        assertTrue(b.exists())
+        assertEquals(1, TempFileRules.clearDirectoryContents(cache))
+        assertTrue(cache.isDirectory)
+        assertTrue(cache.listFiles().orEmpty().isEmpty())
     }
 }

@@ -44,7 +44,7 @@ class HistoryStoreTest {
         store.emptyTrash()
         store.undoDelete()
         assertTrue(store.list().isEmpty())
-        assertEquals(emptyList<String>(), tmp.root.walk().filter { it.isFile }.map { it.name }.toList())
+        assertEquals(emptyList<String>(), tmp.root.walk().filter { it.isFile && it.name != "schema.version" }.map { it.name }.toList())
     }
 
     @Test fun onlyTheLastDeletionIsUndone() {
@@ -107,7 +107,7 @@ class HistoryStoreTest {
         listOf(1L, 2L, 3L).forEach(::record)
         store().run { setLabel(listOf(1), "공부", true); saveChat(1, "[]") }
         store(limit = 2).trim()
-        assertEquals(setOf("2.jpg", "2.txt", "3.jpg", "3.txt"), dir.list()!!.toSet())
+        assertEquals(setOf("2.jpg", "2.txt", "3.jpg", "3.txt"), dir.list()!!.filter { it != "schema.version" }.toSet())
     }
 
     @Test fun backupTakesInTheNewFiles() {

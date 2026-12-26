@@ -208,6 +208,7 @@ private fun CameraContent(
     val pending by vm.pending.collectAsStateWithLifecycle()
     val batchMode by vm.batchMode.collectAsStateWithLifecycle()
     val batchPages by vm.batchPages.collectAsStateWithLifecycle()
+    val replacingBatchIndex by vm.replacingBatchIndex.collectAsStateWithLifecycle()
     val removedPages by vm.removedPages.collectAsStateWithLifecycle()
     val handwritingModel by vm.handwritingModel.collectAsStateWithLifecycle()
     val pcGuide by vm.pcGuide.collectAsStateWithLifecycle()
@@ -709,6 +710,16 @@ private fun CameraContent(
                 removedPages?.takeIf { !showPages }?.let {
                     UndoNotice("모은 사진 ${it.count}장을 뺐어요", onUndo = vm::undoRemovePages, modifier = Modifier.padding(horizontal = Space.edge))
                 }
+                replacingBatchIndex?.let { replaceIdx ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "${replaceIdx + 1}번째 장을 바꿀 사진을 찍거나 고르세요",
+                            color = OnCamera.ink,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        QuietButton(onClick = vm::cancelReplaceBatchPage, color = OnCamera.ink) { Text("취소") }
+                    }
+                }
                 if (batchPages.isNotEmpty()) {
                     Row(Modifier.background(OnCamera.shade, AppShape).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         QuietButton(onClick = { showPages = true }, color = OnCamera.ink) { Text("모은 ${batchPages.size}장") }
@@ -868,6 +879,8 @@ private fun CameraContent(
                     onClose = vm::reset,
                     onTextUsed = { vm.updateHistoryText(s.historyId, it) },
                     onSendToPc = vm::sendToPc,
+                    onMovePage = vm::moveBatchResultPage,
+                    onAddPage = { vm.reopenBatchForAddMore(s) },
                 )
             }
             is OcrUiState.Error -> {
@@ -931,6 +944,10 @@ private fun CameraContent(
                 pages = batchPages,
                 onMove = vm::moveBatchPage,
                 onRemove = vm::removeBatchPage,
+                onReplace = { index ->
+                    showPages = false
+                    vm.startReplaceBatchPage(index)
+                },
                 removed = removedPages?.count ?: 0,
                 onUndoRemove = vm::undoRemovePages,
                 onFinish = { showPages = false; vm.finishBatch() },
