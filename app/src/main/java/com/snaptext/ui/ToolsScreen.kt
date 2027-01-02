@@ -13,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.CompareArrows
 import androidx.compose.material.icons.outlined.Spellcheck
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -48,6 +49,7 @@ import com.snaptext.ui.theme.Space
 internal fun ToolsScreen(items: List<HistoryItem>, onUse: (Tool, HistoryItem) -> Unit, onClose: () -> Unit) {
     var shelf by remember { mutableStateOf<Shelf?>(null) }
     var words by remember { mutableStateOf(false) }
+    var engineCompare by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf<Tool?>(null) }
     shelf?.let {
         CollectionScreen(start = it, onClose = { shelf = null })
@@ -55,6 +57,10 @@ internal fun ToolsScreen(items: List<HistoryItem>, onUse: (Tool, HistoryItem) ->
     }
     if (words) {
         WordBookScreen(onClose = { words = false })
+        return
+    }
+    if (engineCompare) {
+        OcrEngineCompareScreen(historyItems = items, onClose = { engineCompare = false })
         return
     }
     picking?.let { tool ->
@@ -104,8 +110,12 @@ internal fun ToolsScreen(items: List<HistoryItem>, onUse: (Tool, HistoryItem) ->
                 Entry(
                     Icons.Outlined.Spellcheck, "내 단어장",
                     if (fixes.isEmpty()) "자주 틀리게 읽는 이름을 알아서 고쳐요" else "${fixes.size}개를 알아서 고쳐요",
-                    last = true,
                 ) { words = true }
+                Entry(
+                    Icons.Outlined.CompareArrows, "오프라인 한글 엔진 비교",
+                    "ML Kit · PP-OCR · Tesseract4Android 비교",
+                    last = true,
+                ) { engineCompare = true }
             }
             Spacer(Modifier.padding(bottom = 24.dp))
         }

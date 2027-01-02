@@ -110,6 +110,7 @@ fun SettingsScreen(
     var showHelp by remember { mutableStateOf(false) }
     var showWords by remember { mutableStateOf(false) }
     var showPrivacy by remember { mutableStateOf(false) }
+    var showEngineCompare by remember { mutableStateOf(false) }
     if (showWords) {
         WordBookScreen(onClose = { showWords = false })
         return
@@ -126,6 +127,10 @@ fun SettingsScreen(
     }
     if (showPrivacy) {
         PrivacyScreen(onClose = { showPrivacy = false })
+        return
+    }
+    if (showEngineCompare) {
+        OcrEngineCompareScreen(onClose = { showEngineCompare = false })
         return
     }
     BackHandler(onBack = onClose)
@@ -288,6 +293,23 @@ fun SettingsScreen(
             Section("더 하기", "자주 쓰는 기능이 위에 나와요") { MenuReset() }
 
             Section("읽기 속도", speedLine()) { SpeedInfo() }
+
+            Row(
+                Modifier.fillMaxWidth().clickable(role = Role.Button) { showEngineCompare = true }
+                    .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("오프라인 한글 엔진 비교", style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "ML Kit · PP-OCR · Tesseract4Android",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             Row(
                 Modifier.fillMaxWidth().clickable(role = Role.Button) { showPrivacy = true }
